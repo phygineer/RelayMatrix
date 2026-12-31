@@ -24,7 +24,7 @@ struct RelayMatrixApp: App {
     init() {
         let model = RouterModel()
         let log = ActivityLog()
-        let trans = LiveTranscriber(log: log)
+        let trans = LiveTranscriber(router: model, log: log)
         model.onEvent = { cat, msg in
             let category: EventCategory
             switch cat {
@@ -2397,9 +2397,48 @@ private struct ActivityPanelView: View {
     private var transcriptionPanel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Transcription History")
+                Text("Transcription")
                     .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
+                if !router.sources.isEmpty {
+                    Menu {
+                        Button {
+                            router.transcriptionTarget = .allSources
+                        } label: {
+                            Label("All Sources (Group Mix)", systemImage: router.transcriptionTarget == .allSources ? "checkmark" : "person.3.fill")
+                        }
+                        Menu("Custom Source Group") {
+                            ForEach(router.sources) { src in
+                                Button {
+                                    router.toggleCustomTranscriptionSource(src.id)
+                                } label: {
+                                    Label(src.name, systemImage: router.isSourceIncludedInTranscription(src.id) ? "checkmark.square.fill" : "square")
+                                }
+                            }
+                        }
+                        Divider()
+                        Section("Single Source") {
+                            ForEach(router.sources) { src in
+                                Button {
+                                    router.transcriptionTarget = .customSources([src.id])
+                                } label: {
+                                    let isSingle: Bool = {
+                                        if case .customSources(let s) = router.transcriptionTarget { return s == [src.id] }
+                                        return false
+                                    }()
+                                    Label(src.name, systemImage: isSingle ? "checkmark" : (src.kind == .application ? "waveform" : "mic.fill"))
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(router.transcriptionTargetLabel)
+                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                    }
+                    .controlSize(.mini)
+                    .help("Choose which sources to transcribe (defaults to All Sources group mix)")
+                }
+
                 Toggle("", isOn: $transcriber.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -2466,7 +2505,7 @@ private struct ActivityPanelView: View {
                         Text(transcriber.enabled ? "Listening for speech…" : "Transcription is off")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Text("Turn the switch on to keep a local, on-device transcript history of your default mic.")
+                        Text("Turn the switch on to transcribe \(router.sources.isEmpty ? "your default mic" : router.transcriptionTargetLabel) 100% on-device.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)

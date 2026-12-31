@@ -66,6 +66,9 @@ final class RouterModel: ObservableObject {
     @Published private(set) var recordingDuration: TimeInterval = 0
     @Published private(set) var lastRecordingURL: URL?
     @Published var recordingTarget: RecordingTarget = .allSources
+    @Published var transcriptionTarget: RecordingTarget = .allSources
+    private var transcriptionTapActive = false
+    private var trFloatScratch = [Float](repeating: 0, count: 16384 * 2)
     @Published private(set) var inputPeaks: [Float] = []
     @Published private(set) var outputPeaks: [Float] = []
     @Published private(set) var xruns: UInt64 = 0
@@ -305,10 +308,78 @@ final class RouterModel: ObservableObject {
     }
 
     private func syncRecordingMaskIfNeeded() {
-        guard recordingState != .idle, recMode == 1, let engine else { return }
-        recSourceMask = computeRecordingSourceMask()
-        let stateInt: Int32 = recordingState == .recording ? 1 : 2
-        rm_engine_rec_set(engine, stateInt, 1, 0, recSourceMask)
+        guard let engine else { return }
+        if recordingState != .idle && recMode == 1 {
+            recSourceMask = computeRecordingSourceMask()
+            let stateInt: Int32 = recordingState == .recording ? 1 : 2
+            rm_engine_rec_set(engine, stateInt, 1, 0, recSourceMask)
+        }
+        if transcriptionTapActive {
+            rm_engine_tr_set(engine, 1, computeTranscriptionSourceMask())
+        }
+    }
+
+    // MARK: - Multi-Source Transcription Tap (All Sources Group Mix by Default)
+
+    var transcriptionTargetLabel: String {
+        switch transcriptionTarget {
+        case .allSources:
+            return "All Sources (Group Mix)"
+        case .customSources(let ids):
+            let matched = sources.filter { ids.contains($0.id) }
+            if matched.isEmpty { return "All Sources (Group Mix)" }
+            if matched.count == 1 { return matched[0].name }
+            return "Group (\(matched.count) sources)"
+        case .destination:
+            return "All Sources (Group Mix)"
+        }
+    }
+
+    func toggleCustomTranscriptionSource(_ sourceID: UUID) {
+        var current: Set<UUID>
+        switch transcriptionTarget {
+        case .customSources(let set): current = set
+        case .allSources, .destination: current = Set(sources.map(\.id))
+        }
+        if current.contains(sourceID) { current.remove(sourceID) } else { current.insert(sourceID) }
+        let allIDs = Set(sources.map(\.id))
+        transcriptionTarget = (current.isEmpty || current == allIDs) ? .allSources : .customSources(current)
+        syncRecordingMaskIfNeeded()
+    }
+
+    func isSourceIncludedInTranscription(_ sourceID: UUID) -> Bool {
+        switch transcriptionTarget {
+        case .allSources, .destination: return true
+        case .customSources(let set): return set.contains(sourceID)
+        }
+    }
+
+    private func computeTranscriptionSourceMask() -> UInt32 {
+        var mask: UInt32 = 0
+        for (i, s) in sources.enumerated() where i < 12 && !s.muted {
+            if isSourceIncludedInTranscription(s.id) { mask |= (1 << UInt32(i)) }
+        }
+        return mask
+    }
+
+    func setTranscriptionTapEnabled(_ enabled: Bool) {
+        transcriptionTapActive = enabled
+        guard let engine else { return }
+        rm_engine_tr_set(engine, enabled ? 1 : 0, enabled ? computeTranscriptionSourceMask() : 0)
+    }
+
+    func drainTranscriptionMono(frames: UInt32) -> [Float]? {
+        guard running, transcriptionTapActive, let engine, frames > 0 else { return nil }
+        let capped = min(frames, UInt32(trFloatScratch.count / 2))
+        let count = trFloatScratch.withUnsafeMutableBufferPointer { buf in
+            rm_engine_tr_drain(engine, buf.baseAddress, capped)
+        }
+        guard count > 0 else { return nil }
+        var mono = [Float](repeating: 0, count: Int(count))
+        for i in 0..<Int(count) {
+            mono[i] = 0.5 * (trFloatScratch[2 * i] + trFloatScratch[2 * i + 1])
+        }
+        return mono
     }
 
     func startRecording() {
@@ -617,6 +688,9 @@ final class RouterModel: ObservableObject {
             releasePrimer()
             paused=false
             running=true;starting=false;status="Live · audio stays on this Mac"
+            if transcriptionTapActive {
+                rm_engine_tr_set(e, 1, computeTranscriptionSourceMask())
+            }
             onEvent?("routing", recovering ? "Recovered live audio graph (\(sources.count) in → \(destinations.count) out)" : "Started live routing (\(sources.count) in → \(destinations.count) out, \(activeSendCount) sends)")
             inputPeaks=Array(repeating:0,count:sources.count)
             outputPeaks=Array(repeating:0,count:destinations.count)

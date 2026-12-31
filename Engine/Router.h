@@ -21,4 +21,7 @@ uint64_t rm_engine_xruns(RMEngine *e);
 void rm_engine_rec_set(RMEngine *e,int32_t state,int32_t mode,uint32_t destination,uint32_t source_mask);
 uint32_t rm_engine_rec_drain(RMEngine *e,float *stereo,uint32_t max_frames);
 double rm_engine_rec_rate(RMEngine *e,int32_t mode,uint32_t destination);
+// Independent multi-source 48 kHz tap for on-device transcription.
+void rm_engine_tr_set(RMEngine *e,int32_t active,uint32_t source_mask);
+uint32_t rm_engine_tr_drain(RMEngine *e,float *stereo,uint32_t max_frames);
 #endif

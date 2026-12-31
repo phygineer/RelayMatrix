@@ -32,10 +32,13 @@ struct RMEngine {
     _Atomic uint64_t errors;
     RMRing *rec_ring;
     RMRing *rec_src[RM_MAX_ENDPOINTS];
+    RMRing *tr_src[RM_MAX_ENDPOINTS];
     _Atomic int32_t rec_state;
     _Atomic int32_t rec_mode;
     _Atomic uint32_t rec_dest;
     _Atomic uint32_t rec_mask;
+    _Atomic int32_t tr_active;
+    _Atomic uint32_t tr_mask;
 };
 static AudioObjectPropertyAddress addr(AudioObjectPropertySelector s,AudioObjectPropertyScope scope){
     return (AudioObjectPropertyAddress){s,scope,kAudioObjectPropertyElementMain};
@@ -81,6 +84,11 @@ static void distribute(Endpoint *ep,const float *data,uint32_t n,uint32_t channe
        atomic_load_explicit(&e->rec_mode,memory_order_relaxed)==1 &&
        (atomic_load_explicit(&e->rec_mask,memory_order_relaxed)&(1u<<ep->index))){
         rm_ring_push(e->rec_src[ep->index],data,n,channels);
+    }
+    if(e->tr_src[ep->index] &&
+       atomic_load_explicit(&e->tr_active,memory_order_relaxed)==1 &&
+       (atomic_load_explicit(&e->tr_mask,memory_order_relaxed)&(1u<<ep->index))){
+        rm_ring_push(e->tr_src[ep->index],data,n,channels);
     }
 }
 static OSStatus capture(void *ctx,AudioUnitRenderActionFlags *flags,const AudioTimeStamp *ts,
@@ -215,10 +223,12 @@ RMEngine *rm_engine_create(const AudioDeviceID *inputs,const AudioObjectID *tapI
     RMEngine *e=calloc(1,sizeof(*e));if(!e){if(error)*error=-108;return NULL;}
     e->ni=ni;e->no=no;atomic_init(&e->errors,0);
     atomic_init(&e->rec_state,0);atomic_init(&e->rec_mode,0);atomic_init(&e->rec_dest,0);atomic_init(&e->rec_mask,0);
+    atomic_init(&e->tr_active,0);atomic_init(&e->tr_mask,0);
     e->rec_ring=rm_ring_new();if(!e->rec_ring){if(error)*error=-108;free(e);return NULL;}
     for(uint32_t s=0;s<ni;s++){
         e->rec_src[s]=rm_ring_new();
-        if(!e->rec_src[s]){if(error)*error=-108;rm_engine_destroy(e);return NULL;}
+        e->tr_src[s]=rm_ring_new();
+        if(!e->rec_src[s]||!e->tr_src[s]){if(error)*error=-108;rm_engine_destroy(e);return NULL;}
     }
     OSStatus st=0;
     for(uint32_t d=0;d<no;d++)atomic_init(&e->master[d],1);
@@ -259,7 +269,7 @@ void rm_engine_destroy(RMEngine *e){
     for(uint32_t d=0;d<e->no;d++)dispose(&e->out[d]);
     for(uint32_t s=0;s<e->ni;s++)dispose(&e->in[s]);
     for(uint32_t s=0;s<e->ni;s++)for(uint32_t d=0;d<e->no;d++)rm_ring_free(e->routes[s][d].ring);
-    for(uint32_t s=0;s<e->ni;s++)rm_ring_free(e->rec_src[s]);
+    for(uint32_t s=0;s<e->ni;s++){rm_ring_free(e->rec_src[s]);rm_ring_free(e->tr_src[s]);}
     rm_ring_free(e->rec_ring);
     free(e);
 }
@@ -298,4 +308,21 @@ double rm_engine_rec_rate(RMEngine *e,int32_t mode,uint32_t dest){
     if(mode==1)return 48000.0;
     if(dest>=e->no)return 0;
     return e->out[dest].rate;
+}
+void rm_engine_tr_set(RMEngine *e,int32_t active,uint32_t source_mask){
+    if(!e)return;
+    atomic_store_explicit(&e->tr_mask,source_mask,memory_order_relaxed);
+    atomic_store_explicit(&e->tr_active,active,memory_order_release);
+}
+uint32_t rm_engine_tr_drain(RMEngine *e,float *stereo,uint32_t max_frames){
+    if(!e||!stereo||max_frames==0)return 0;
+    uint32_t mask=atomic_load_explicit(&e->tr_mask,memory_order_relaxed);
+    memset(stereo,0,(size_t)max_frames*2*sizeof(float));
+    for(uint32_t s=0;s<e->ni;s++){
+        if((mask&(1u<<s)) && e->tr_src[s] && e->in[s].rate>0){
+            rm_ring_mix(e->tr_src[s],stereo,max_frames,e->in[s].rate,48000.0,1.0f);
+        }
+    }
+    for(uint32_t i=0;i<max_frames*2;i++)stereo[i]=rm_clip(stereo[i]);
+    return max_frames;
 }
