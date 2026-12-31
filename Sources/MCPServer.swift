@@ -430,19 +430,25 @@ final class LocalMCPServer: ObservableObject {
             return ([
                 "state": router.recordingState.rawValue,
                 "duration_seconds": router.recordingDuration,
-                "destination": router.effectiveRecordingDestination?.name as Any,
+                "target": router.recordingTargetLabel,
                 "last_recording_path": router.lastRecordingURL?.path as Any
             ], false)
 
         case "start_recording":
-            if let dq = args["destination"] as? String, !dq.isEmpty, let dest = findDestination(dq, in: router) {
-                router.recordingDestinationID = dest.id
+            if let sourceNames = args["sources"] as? [String], !sourceNames.isEmpty {
+                let ids = Set(sourceNames.compactMap { findSource($0, in: router)?.id })
+                if ids.isEmpty { return (["error": "None of the specified sources were found in the current patch."], true) }
+                router.recordingTarget = .customSources(ids)
+            } else if let dq = args["destination"] as? String, !dq.isEmpty, let dest = findDestination(dq, in: router) {
+                router.recordingTarget = .destination(dest.id)
+            } else {
+                router.recordingTarget = .allSources
             }
             router.startRecording()
             return ([
                 "ok": router.recordingState == .recording,
                 "state": router.recordingState.rawValue,
-                "destination": router.effectiveRecordingDestination?.name as Any,
+                "target": router.recordingTargetLabel,
                 "error": router.error as Any
             ], router.recordingState != .recording)
 
@@ -675,8 +681,9 @@ final class LocalMCPServer: ObservableObject {
                 "paused": ["type": "boolean", "description": "Optional explicit paused state (omit to toggle)"]
             ]),
             schema("get_recording_status", "Get current WAV recording state (idle/recording/paused), duration, target bus, and last saved file path.", props: [:]),
-            schema("start_recording", "Start recording a live output bus to a stereo 16-bit WAV file in ~/Music/Relay Matrix.", props: [
-                "destination": ["type": "string", "description": "Optional destination name/UID to record (defaults to primary monitor)"]
+            schema("start_recording", "Start recording a stereo 16-bit WAV file to ~/Music/Relay Matrix (defaults to All Sources group mix).", props: [
+                "sources": ["type": "array", "items": ["type": "string"], "description": "Optional list of source names/keys for a custom group or single-source recording"],
+                "destination": ["type": "string", "description": "Optional output bus name/UID to record instead of a source group"]
             ]),
             schema("pause_recording", "Pause the active WAV recording without closing the file.", props: [:]),
             schema("resume_recording", "Resume a paused WAV recording.", props: [:]),

@@ -48,6 +48,12 @@ enum RecordingState: String {
     case idle, recording, paused
 }
 
+enum RecordingTarget: Equatable {
+    case allSources
+    case customSources(Set<UUID>)
+    case destination(UUID)
+}
+
 @MainActor
 final class RouterModel: ObservableObject {
     @Published private(set) var patch: Patch
@@ -59,7 +65,7 @@ final class RouterModel: ObservableObject {
     @Published private(set) var recordingState: RecordingState = .idle
     @Published private(set) var recordingDuration: TimeInterval = 0
     @Published private(set) var lastRecordingURL: URL?
-    @Published var recordingDestinationID: UUID?
+    @Published var recordingTarget: RecordingTarget = .allSources
     @Published private(set) var inputPeaks: [Float] = []
     @Published private(set) var outputPeaks: [Float] = []
     @Published private(set) var xruns: UInt64 = 0
@@ -71,7 +77,10 @@ final class RouterModel: ObservableObject {
     private var recURL: URL?
     private var recDataBytes: UInt32 = 0
     private var recSampleRate: UInt32 = 48000
+    private var recMode: Int32 = 1
     private var recDestIndex: UInt32 = 0
+    private var recSourceMask: UInt32 = 0
+    private var lastRecDrainTime: TimeInterval = 0
     private var recFloatScratch = [Float](repeating: 0, count: 16384 * 2)
     private var taps: [ProcessTap] = []
     private var fingerprints: [HardwareDevice] = []
@@ -147,7 +156,7 @@ final class RouterModel: ObservableObject {
     func setSourceMuted(_ s: Source, _ muted: Bool) {
         guard let i = patch.sources.firstIndex(where: { $0.id == s.id }) else { return }
         patch.sources[i].muted = muted
-        syncGains(); save()
+        syncGains(); syncRecordingMaskIfNeeded(); save()
         onEvent?("routing", "\(muted ? "Muted" : "Unmuted") \(s.name) across all outputs")
     }
     func toggleSourceMuted(_ s: Source) {
@@ -159,7 +168,7 @@ final class RouterModel: ObservableObject {
     func toggleMuteAll() {
         let target = !allSourcesMuted
         for i in patch.sources.indices { patch.sources[i].muted = target }
-        syncGains(); save()
+        syncGains(); syncRecordingMaskIfNeeded(); save()
         onEvent?("routing", target ? "Muted all input sources" : "Unmuted all input sources")
     }
     func exclude(_ source: UUID?, from d: Destination) {
@@ -235,16 +244,71 @@ final class RouterModel: ObservableObject {
         onEvent?("routing", paused ? "Paused audio routing" : "Resumed audio routing")
     }
 
-    // MARK: - Stereo WAV Recording (Start / Pause / Resume / Stop)
+    // MARK: - Stereo WAV Recording (All Sources Group / Custom Group / Single Source / Output Bus)
 
-    var effectiveRecordingDestination: Destination? {
-        if let id = recordingDestinationID, let found = destinations.first(where: { $0.id == id }) {
-            return found
+    var recordingTargetLabel: String {
+        switch recordingTarget {
+        case .allSources:
+            return "All Sources (Group Mix)"
+        case .customSources(let ids):
+            let matched = sources.filter { ids.contains($0.id) }
+            if matched.isEmpty { return "All Sources (Group Mix)" }
+            if matched.count == 1 { return matched[0].name }
+            return "Group (\(matched.count) sources)"
+        case .destination(let id):
+            if let d = destinations.first(where: { $0.id == id }) { return "Bus: \(d.name)" }
+            return "All Sources (Group Mix)"
         }
-        if let physical = destinations.first(where: { d in devices.contains { $0.uid == d.uid && !$0.virtual } }) {
-            return physical
+    }
+
+    func toggleCustomRecordingSource(_ sourceID: UUID) {
+        var current: Set<UUID>
+        switch recordingTarget {
+        case .customSources(let set): current = set
+        case .allSources: current = Set(sources.map(\.id))
+        case .destination: current = []
         }
-        return destinations.first
+        if current.contains(sourceID) {
+            current.remove(sourceID)
+        } else {
+            current.insert(sourceID)
+        }
+        let allIDs = Set(sources.map(\.id))
+        if current.isEmpty || current == allIDs {
+            recordingTarget = .allSources
+        } else {
+            recordingTarget = .customSources(current)
+        }
+    }
+
+    func isSourceIncludedInRecording(_ sourceID: UUID) -> Bool {
+        switch recordingTarget {
+        case .allSources: return true
+        case .customSources(let set): return set.contains(sourceID)
+        case .destination: return false
+        }
+    }
+
+    private func computeRecordingSourceMask() -> UInt32 {
+        var mask: UInt32 = 0
+        for (i, s) in sources.enumerated() where i < 12 && !s.muted {
+            switch recordingTarget {
+            case .allSources:
+                mask |= (1 << UInt32(i))
+            case .customSources(let set):
+                if set.contains(s.id) { mask |= (1 << UInt32(i)) }
+            case .destination:
+                break
+            }
+        }
+        return mask
+    }
+
+    private func syncRecordingMaskIfNeeded() {
+        guard recordingState != .idle, recMode == 1, let engine else { return }
+        recSourceMask = computeRecordingSourceMask()
+        let stateInt: Int32 = recordingState == .recording ? 1 : 2
+        rm_engine_rec_set(engine, stateInt, 1, 0, recSourceMask)
     }
 
     func startRecording() {
@@ -253,13 +317,37 @@ final class RouterModel: ObservableObject {
             return
         }
         guard recordingState == .idle else { return }
-        guard let dest = effectiveRecordingDestination,
-              let destIdx = destinations.firstIndex(where: { $0.id == dest.id }) else {
-            error = "No output destination available to record."
-            return
+
+        var mode: Int32 = 1
+        var destIdx: UInt32 = 0
+        var mask: UInt32 = 0
+        let label = recordingTargetLabel
+
+        switch recordingTarget {
+        case .destination(let id):
+            if let idx = destinations.firstIndex(where: { $0.id == id }) {
+                mode = 0
+                destIdx = UInt32(idx)
+            } else {
+                mode = 1
+                mask = computeRecordingSourceMask()
+            }
+        case .allSources, .customSources:
+            mode = 1
+            mask = computeRecordingSourceMask()
+            if mask == 0 {
+                // If all selected sources are currently muted, still allow recording (will capture silence until unmuted)
+                for (i, s) in sources.enumerated() where i < 12 {
+                    if isSourceIncludedInRecording(s.id) { mask |= (1 << UInt32(i)) }
+                }
+            }
+            guard !sources.isEmpty else {
+                error = "No input sources available to record."
+                return
+            }
         }
 
-        let rate = rm_engine_rec_rate(engine, UInt32(destIdx))
+        let rate = rm_engine_rec_rate(engine, mode, destIdx)
         let sampleRate = UInt32(rate > 0 ? rate.rounded() : 48000)
 
         let musicDir = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
@@ -274,20 +362,24 @@ final class RouterModel: ObservableObject {
             let handle = try FileHandle(forWritingTo: url)
             try handle.write(contentsOf: Self.wavHeader(sampleRate: sampleRate, dataBytes: 0))
 
-            // Drain any stale samples from ring before enabling recording
-            _ = recFloatScratch.withUnsafeMutableBufferPointer { buf in
-                rm_engine_rec_drain(engine, buf.baseAddress, UInt32(buf.count / 2))
+            if mode == 0 {
+                _ = recFloatScratch.withUnsafeMutableBufferPointer { buf in
+                    rm_engine_rec_drain(engine, buf.baseAddress, UInt32(buf.count / 2))
+                }
             }
 
             recHandle = handle
             recURL = url
             recDataBytes = 0
             recSampleRate = sampleRate
-            recDestIndex = UInt32(destIdx)
+            recMode = mode
+            recDestIndex = destIdx
+            recSourceMask = mask
+            lastRecDrainTime = ProcessInfo.processInfo.systemUptime
             recordingDuration = 0
             recordingState = .recording
-            rm_engine_rec_set(engine, 1, recDestIndex)
-            onEvent?("routing", "Recording started (\(dest.name), \(sampleRate) Hz WAV)")
+            rm_engine_rec_set(engine, 1, mode, destIdx, mask)
+            onEvent?("routing", "Recording started (\(label), \(sampleRate) Hz WAV)")
         } catch {
             self.error = "Failed to start recording: \(error.localizedDescription)"
             onEvent?("error", "Failed to start recording: \(error.localizedDescription)")
@@ -296,15 +388,16 @@ final class RouterModel: ObservableObject {
 
     func pauseRecording() {
         guard recordingState == .recording, let engine else { return }
-        rm_engine_rec_set(engine, 2, recDestIndex)
         drainRecording()
+        rm_engine_rec_set(engine, 2, recMode, recDestIndex, recSourceMask)
         recordingState = .paused
         onEvent?("routing", "Recording paused")
     }
 
     func resumeRecording() {
         guard recordingState == .paused, let engine else { return }
-        rm_engine_rec_set(engine, 1, recDestIndex)
+        lastRecDrainTime = ProcessInfo.processInfo.systemUptime
+        rm_engine_rec_set(engine, 1, recMode, recDestIndex, recSourceMask)
         recordingState = .recording
         onEvent?("routing", "Recording resumed")
     }
@@ -320,8 +413,8 @@ final class RouterModel: ObservableObject {
     func stopRecording() {
         guard recordingState != .idle else { return }
         if let engine {
-            rm_engine_rec_set(engine, 0, recDestIndex)
-            drainRecording()
+            if recordingState == .recording { drainRecording() }
+            rm_engine_rec_set(engine, 0, recMode, recDestIndex, 0)
         }
         if let handle = recHandle {
             do {
@@ -346,23 +439,41 @@ final class RouterModel: ObservableObject {
 
     private func drainRecording() {
         guard let engine, let handle = recHandle else { return }
+        if recMode == 1 {
+            let now = ProcessInfo.processInfo.systemUptime
+            let elapsed = max(0.0, min(0.5, now - lastRecDrainTime))
+            let desired = UInt32((elapsed * Double(recSampleRate)).rounded(.down))
+            guard desired > 0 else { return }
+            lastRecDrainTime = now
+            let capped = min(desired, UInt32(recFloatScratch.count / 2))
+            let frames = recFloatScratch.withUnsafeMutableBufferPointer { buf in
+                rm_engine_rec_drain(engine, buf.baseAddress, capped)
+            }
+            if frames > 0 { writePCM16(frames: Int(frames), handle: handle) }
+            return
+        }
+
         while true {
             let frames = recFloatScratch.withUnsafeMutableBufferPointer { buf in
                 rm_engine_rec_drain(engine, buf.baseAddress, UInt32(buf.count / 2))
             }
             if frames == 0 { break }
-            let sampleCount = Int(frames) * 2
-            var pcm16 = [Int16](repeating: 0, count: sampleCount)
-            for i in 0..<sampleCount {
-                let clamped = max(-1.0, min(1.0, recFloatScratch[i]))
-                pcm16[i] = Int16(clamped * 32767.0).littleEndian
-            }
-            let byteCount = sampleCount * MemoryLayout<Int16>.size
-            let data = pcm16.withUnsafeBytes { Data($0) }
-            try? handle.write(contentsOf: data)
-            recDataBytes &+= UInt32(byteCount)
-            recordingDuration = Double(recDataBytes) / Double(recSampleRate * 4)
+            writePCM16(frames: Int(frames), handle: handle)
         }
+    }
+
+    private func writePCM16(frames: Int, handle: FileHandle) {
+        let sampleCount = frames * 2
+        var pcm16 = [Int16](repeating: 0, count: sampleCount)
+        for i in 0..<sampleCount {
+            let clamped = max(-1.0, min(1.0, recFloatScratch[i]))
+            pcm16[i] = Int16(clamped * 32767.0).littleEndian
+        }
+        let byteCount = sampleCount * MemoryLayout<Int16>.size
+        let data = pcm16.withUnsafeBytes { Data($0) }
+        try? handle.write(contentsOf: data)
+        recDataBytes &+= UInt32(byteCount)
+        recordingDuration = Double(recDataBytes) / Double(recSampleRate * 4)
     }
 
     private static func wavHeader(sampleRate: UInt32, dataBytes: UInt32) -> Data {

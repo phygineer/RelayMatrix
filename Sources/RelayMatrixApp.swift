@@ -2184,7 +2184,7 @@ private struct ActivityPanelView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                     Text(router.recordingState == .idle
                          ? "Saves stereo 16-bit WAV to ~/Music/Relay Matrix"
-                         : "Capturing \(router.effectiveRecordingDestination?.name ?? "output")")
+                         : "Capturing \(router.recordingTargetLabel)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -2192,21 +2192,64 @@ private struct ActivityPanelView: View {
 
             Spacer()
 
-            if !router.destinations.isEmpty {
-                Picker("Bus", selection: Binding<UUID?>(
-                    get: { router.effectiveRecordingDestination?.id },
-                    set: { router.recordingDestinationID = $0 }
-                )) {
-                    ForEach(router.destinations) { dest in
-                        Text(dest.name).tag(Optional(dest.id))
+            Menu {
+                Button {
+                    router.recordingTarget = .allSources
+                } label: {
+                    Label("All Sources (Group Mix)", systemImage: router.recordingTarget == .allSources ? "checkmark" : "person.3.fill")
+                }
+
+                if !router.sources.isEmpty {
+                    Menu("Custom Source Group") {
+                        ForEach(router.sources) { src in
+                            Button {
+                                router.toggleCustomRecordingSource(src.id)
+                            } label: {
+                                Label(src.name, systemImage: router.isSourceIncludedInRecording(src.id) ? "checkmark.square.fill" : "square")
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    Section("Single Source") {
+                        ForEach(router.sources) { src in
+                            Button {
+                                router.recordingTarget = .customSources([src.id])
+                            } label: {
+                                let isSingle: Bool = {
+                                    if case .customSources(let s) = router.recordingTarget { return s == [src.id] }
+                                    return false
+                                }()
+                                Label(src.name, systemImage: isSingle ? "checkmark" : (src.kind == .application ? "waveform" : "mic.fill"))
+                            }
+                        }
                     }
                 }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 155)
-                .disabled(router.recordingState != .idle)
-                .help("Choose which output mix bus to record")
+
+                if !router.destinations.isEmpty {
+                    Divider()
+
+                    Section("Output Bus") {
+                        ForEach(router.destinations) { dest in
+                            Button {
+                                router.recordingTarget = .destination(dest.id)
+                            } label: {
+                                let isDest: Bool = {
+                                    if case .destination(let id) = router.recordingTarget { return id == dest.id }
+                                    return false
+                                }()
+                                Label(dest.name, systemImage: isDest ? "checkmark" : "speaker.wave.2")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(router.recordingTargetLabel, systemImage: "waveform.badge.plus")
             }
+            .controlSize(.small)
+            .disabled(router.recordingState != .idle)
+            .help("Choose All Sources (group call), a custom source group, a single source, or an output bus")
 
             if router.recordingState == .idle {
                 Button {
