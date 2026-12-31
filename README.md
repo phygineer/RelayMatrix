@@ -61,7 +61,7 @@ Relay Matrix does not ship an experimental custom privileged driver. Instead it 
 1. Clone the repository or enter your existing source directory.
 
    ```bash
-   git clone https://github.com/phygineer/AudioRelay.git RelayMatrix
+   git clone https://github.com/phygineer/RelayMatrix.git
    cd RelayMatrix
    chmod +x Scripts/*.sh
    ./Scripts/test.sh
