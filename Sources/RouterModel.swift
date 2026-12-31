@@ -10,6 +10,21 @@ struct Source: Identifiable, Codable, Equatable {
     var name: String
     var kind: Kind
     var muteOriginal = true
+    var muted = false
+
+    enum CodingKeys: String, CodingKey { case id, key, name, kind, muteOriginal, muted }
+    init(id: UUID = UUID(), key: String, name: String, kind: Kind, muteOriginal: Bool = true, muted: Bool = false) {
+        self.id = id; self.key = key; self.name = name; self.kind = kind; self.muteOriginal = muteOriginal; self.muted = muted
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        key = try c.decode(String.self, forKey: .key)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        muteOriginal = try c.decodeIfPresent(Bool.self, forKey: .muteOriginal) ?? true
+        muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+    }
 }
 struct Destination: Identifiable, Codable, Equatable {
     var id = UUID()
@@ -129,6 +144,24 @@ final class RouterModel: ObservableObject {
         patch.sources[i].muteOriginal=value
         save()
     }
+    func setSourceMuted(_ s: Source, _ muted: Bool) {
+        guard let i = patch.sources.firstIndex(where: { $0.id == s.id }) else { return }
+        patch.sources[i].muted = muted
+        syncGains(); save()
+        onEvent?("routing", "\(muted ? "Muted" : "Unmuted") \(s.name) across all outputs")
+    }
+    func toggleSourceMuted(_ s: Source) {
+        setSourceMuted(s, !s.muted)
+    }
+    var allSourcesMuted: Bool {
+        !patch.sources.isEmpty && patch.sources.allSatisfy(\.muted)
+    }
+    func toggleMuteAll() {
+        let target = !allSourcesMuted
+        for i in patch.sources.indices { patch.sources[i].muted = target }
+        syncGains(); save()
+        onEvent?("routing", target ? "Muted all input sources" : "Unmuted all input sources")
+    }
     func exclude(_ source: UUID?, from d: Destination) {
         guard let i=patch.destinations.firstIndex(where: {$0.id==d.id}) else { return }
         patch.destinations[i].excludedSource=source
@@ -163,7 +196,8 @@ final class RouterModel: ObservableObject {
             }
         }
         if let engine, let si=patch.sources.firstIndex(where: {$0.id==s.id}), let di=patch.destinations.firstIndex(where: {$0.id==d.id}) {
-            rm_engine_gain(engine,UInt32(si),UInt32(di),next.enabled ? Float(next.level) : 0)
+            let liveGain: Float = (next.enabled && !patch.sources[si].muted) ? Float(next.level) : 0
+            rm_engine_gain(engine,UInt32(si),UInt32(di),liveGain)
         }
         save()
     }
@@ -362,7 +396,7 @@ final class RouterModel: ObservableObject {
             rm_engine_master(engine,UInt32(di),(paused || d.muted) ? 0 : Float(d.master))
             for (si,s) in patch.sources.enumerated() {
                 let r=send(s,d)
-                rm_engine_gain(engine,UInt32(si),UInt32(di),r.enabled && !blocked(s,d) ? Float(r.level) : 0)
+                rm_engine_gain(engine,UInt32(si),UInt32(di),r.enabled && !s.muted && !blocked(s,d) ? Float(r.level) : 0)
             }
         }
     }

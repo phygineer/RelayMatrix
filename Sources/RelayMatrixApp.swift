@@ -1354,6 +1354,7 @@ private struct MatrixView: View {
                 // Header Row: Corner Legend + Destination Columns
                 HStack(spacing: 0) {
                     CornerCell(
+                        router: router,
                         sourcesCount: router.sources.count,
                         destinationsCount: router.destinations.count,
                         activeSends: router.activeSendCount
@@ -1396,7 +1397,9 @@ private struct MatrixView: View {
     }
 }
 
+@MainActor
 private struct CornerCell: View {
+    @ObservedObject var router: RouterModel
     let sourcesCount: Int
     let destinationsCount: Int
     let activeSends: Int
@@ -1418,9 +1421,23 @@ private struct CornerCell: View {
 
             Spacer(minLength: 0)
 
-            Text("\(activeSends) of \(sourcesCount * destinationsCount) active")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+            HStack {
+                Text("\(activeSends) of \(sourcesCount * destinationsCount) active")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button {
+                    router.toggleMuteAll()
+                } label: {
+                    Label(router.allSourcesMuted ? "Unmute All" : "Mute All",
+                          systemImage: router.allSourcesMuted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(router.allSourcesMuted ? .orange : .secondary)
+                .controlSize(.mini)
+                .help(router.allSourcesMuted ? "Unmute all input sources" : "Mute all input sources across every output")
+            }
         }
         .padding(12)
         .frame(width: sourceColumnWidth, height: destinationHeaderHeight, alignment: .topLeading)
@@ -1445,29 +1462,48 @@ private struct SourceRowCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                if source.kind == .application, let icon = appIcon(for: process?.pids ?? [], bundleID: source.key) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
-                } else {
-                    Image(systemName: source.kind == .application ? "waveform" : (device?.virtual == true ? "mic.and.signal.meter" : "mic.fill"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(present ? Color.secondary : Color.orange)
-                        .frame(width: 20, height: 20)
+                Button {
+                    router.toggleSourceMuted(source)
+                } label: {
+                    if source.kind == .application, !source.muted, let icon = appIcon(for: process?.pids ?? [], bundleID: source.key) {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 20, height: 20)
+                    } else {
+                        Image(systemName: source.muted
+                              ? "mic.slash.fill"
+                              : (source.kind == .application ? "waveform" : (device?.virtual == true ? "mic.and.signal.meter" : "mic.fill")))
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(source.muted ? Color.orange : (present ? Color.secondary : Color.orange))
+                            .frame(width: 20, height: 20)
+                    }
                 }
+                .buttonStyle(.plain)
+                .help(source.muted ? "Unmute \(source.name) across all outputs" : "Mute \(source.name) across all outputs")
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(source.name)
                         .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(source.muted ? .secondary : .primary)
                         .lineLimit(1)
-                    Text(subtitle)
+                    Text(source.muted ? "Muted across all outputs" : subtitle)
                         .font(.system(size: 10))
-                        .foregroundStyle(present ? Color.secondary : Color.orange)
+                        .foregroundStyle(source.muted || !present ? Color.orange : Color.secondary)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 2)
+
+                Button {
+                    router.toggleSourceMuted(source)
+                } label: {
+                    Image(systemName: source.muted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(source.muted ? Color.orange : Color.secondary.opacity(hovering ? 0.9 : 0.45))
+                }
+                .buttonStyle(.plain)
+                .help(source.muted ? "Unmute \(source.name)" : "Mute \(source.name) across all outputs")
 
                 if router.editable && hovering {
                     Button { router.removeSource(source) } label: {
@@ -1669,11 +1705,11 @@ private struct RouteGridCell: View {
 
                         Spacer()
 
-                        if active && destination.muted {
-                            Image(systemName: "speaker.slash.fill")
+                        if active && (source.muted || destination.muted) {
+                            Image(systemName: source.muted ? "mic.slash.fill" : "speaker.slash.fill")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.orange)
-                                .help("Destination is muted")
+                                .help(source.muted ? "\(source.name) is muted" : "Destination is muted")
                         }
 
                         Text("\(Int(send.level * 100))%")
@@ -1695,7 +1731,7 @@ private struct RouteGridCell: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(active ? (router.running ? Color.green : Color.accentColor).opacity(0.065) : Color.clear)
+                .background(active ? (source.muted ? Color.orange.opacity(0.05) : (router.running ? Color.green : Color.accentColor).opacity(0.065)) : Color.clear)
             }
         }
         .frame(width: destinationColumnWidth, height: rowHeight)

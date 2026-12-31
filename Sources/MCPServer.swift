@@ -372,6 +372,17 @@ final class LocalMCPServer: ObservableObject {
             router.setMaster(dest, level: level, muted: muted)
             return (["ok": true, "destination": dest.name], false)
 
+        case "set_source_muted":
+            let sq = (args["source"] as? String) ?? ""
+            guard let src = findSource(sq, in: router) else { return (["error": "Source not found: '\(sq)'."], true) }
+            let muted = (args["muted"] as? Bool) ?? !src.muted
+            router.setSourceMuted(src, muted)
+            return (["ok": true, "source": src.name, "muted": muted], false)
+
+        case "toggle_mute_all":
+            router.toggleMuteAll()
+            return (["ok": true, "all_muted": router.allSourcesMuted], false)
+
         case "set_mix_minus":
             let dq = (args["destination"] as? String) ?? ""
             guard let dest = findDestination(dq, in: router) else { return (["error": "Destination not found: '\(dq)'."], true) }
@@ -647,6 +658,11 @@ final class LocalMCPServer: ObservableObject {
                 "level": ["type": "number", "description": "Master level from 0.0 to 1.0"],
                 "muted": ["type": "boolean", "description": "Mute or unmute destination"]
             ], required: ["destination"]),
+            schema("set_source_muted", "Mute or unmute an input source across all output destinations (works live).", props: [
+                "source": ["type": "string", "description": "Source name, key, or UUID"],
+                "muted": ["type": "boolean", "description": "True to mute, false to unmute (omit to toggle)"]
+            ], required: ["source"]),
+            schema("toggle_mute_all", "Mute or unmute all input sources across every output destination.", props: [:]),
             schema("set_mix_minus", "Set or clear the mix-minus excluded source on a destination.", props: [
                 "destination": ["type": "string", "description": "Destination name, UID, or UUID"],
                 "exclude_source": ["type": "string", "description": "Source name/ID to exclude, or empty to clear"]
