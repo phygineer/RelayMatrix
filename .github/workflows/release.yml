@@ -1,0 +1,87 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit and DSP tests
+        run: |
+          chmod +x Scripts/*.sh
+          ./Scripts/test.sh
+
+      - name: Build standard and no-MCP macOS bundles
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist
+
+          # Standard build (with optional Local MCP server, off by default)
+          ./Scripts/build.sh --with-mcp
+          ditto -c -k --sequesterRsrc --keepParent "build/Relay Matrix.app" "dist/RelayMatrix-${TAG}-arm64.zip"
+
+          # Lean build (all MCP server code and UI compiled out)
+          ./Scripts/build.sh --no-mcp
+          ditto -c -k --sequesterRsrc --keepParent "build/Relay Matrix.app" "dist/RelayMatrix-${TAG}-arm64-no-mcp.zip"
+
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat <<'EOF' > dist/NOTES.md
+          ## Relay Matrix — Apple Silicon macOS Release
+
+          Native SwiftUI & Core Audio patchbay for macOS 14.2+ (Apple Silicon) with per-app process taps, mix-minus virtual microphones, AirPods 48 ↔ 24 kHz auto-recovery, Activity widgets, on-device transcription, and an optional local MCP server (23 tools).
+
+          ### Downloads
+          - **`RelayMatrix-*-arm64.zip`** — Standard build (includes optional Local MCP server, off by default).
+          - **`RelayMatrix-*-arm64-no-mcp.zip`** — Lean build with all MCP code and UI compiled out.
+          - **`SHA256SUMS.txt`** — SHA-256 checksums for verification.
+
+          ### First-Launch Note (Ad-Hoc Signed Build)
+          Because this release is ad-hoc signed without Apple notarization, macOS Gatekeeper marks downloaded zips with a quarantine attribute. After unzipping and moving `Relay Matrix.app` to `/Applications`, clear the quarantine flag once:
+
+          ```bash
+          xattr -dr com.apple.quarantine "/Applications/Relay Matrix.app"
+          ```
+
+          Then open **Relay Matrix** normally. See the full [User Guide & MCP Docs](https://phygineer.github.io/RelayMatrix/).
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt \
+              --title "Relay Matrix ${TAG}" \
+              --notes-file dist/NOTES.md
+          fi
