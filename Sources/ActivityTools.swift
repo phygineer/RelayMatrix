@@ -17,9 +17,11 @@ struct ActivityEvent: Identifiable {
     let message: String
 }
 
-struct TranscriptEntry: Identifiable {
-    let id = UUID()
+struct TranscriptEntry: Identifiable, Codable {
+    var id = UUID()
     let time: Date
+    let speaker: String
+    let isDevice: Bool
     let text: String
 }
 
@@ -59,10 +61,13 @@ final class LiveTranscriber: ObservableObject {
     }
     @Published private(set) var active = false
     @Published private(set) var livePartial = ""
+    @Published private(set) var currentSpeaker = "Microphone"
+    @Published private(set) var currentSpeakerIsDevice = true
     @Published private(set) var history: [TranscriptEntry] = []
     @Published private(set) var statusNote: String?
 
     private var suppressDidSet = false
+    private var lastSpeakerChangeTime: TimeInterval = 0
     private var audioEngine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -90,7 +95,32 @@ final class LiveTranscriber: ObservableObject {
     var plainText: String {
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm:ss"
-        return history.reversed().map { "[\(fmt.string(from: $0.time))] \($0.text)" }.joined(separator: "\n")
+        return history.map { "[\(fmt.string(from: $0.time))] \($0.speaker): \($0.text)" }.joined(separator: "\n")
+    }
+
+    var markdownText: String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        let header = "# Relay Matrix Transcript\n\n"
+        let body = history.map { "**\($0.speaker)** *(\(fmt.string(from: $0.time)))*\n\($0.text)" }.joined(separator: "\n\n")
+        return header + body + "\n"
+    }
+
+    var jsonText: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(history), let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return "[]"
+    }
+
+    private func appendEntry(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        history.append(TranscriptEntry(time: Date(), speaker: currentSpeaker, isDevice: currentSpeakerIsDevice, text: trimmed))
+        if history.count > 200 { history.removeFirst(history.count - 200) }
     }
 
     private func setEnabledSilently(_ value: Bool) {
@@ -140,6 +170,10 @@ final class LiveTranscriber: ObservableObject {
 
         if let router, router.running, !router.sources.isEmpty, let format = speechFormat {
             usingRouterMix = true
+            if let first = router.sources.first(where: { router.isSourceIncludedInTranscription($0.id) }) {
+                currentSpeaker = first.name
+                currentSpeakerIsDevice = first.kind == .device
+            }
             router.setTranscriptionTapEnabled(true)
             lastPumpTime = ProcessInfo.processInfo.systemUptime
             pumpTimer?.invalidate()
@@ -155,6 +189,8 @@ final class LiveTranscriber: ObservableObject {
             }
         } else {
             usingRouterMix = false
+            currentSpeaker = "Default Mic"
+            currentSpeakerIsDevice = true
             let engine = AVAudioEngine()
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
@@ -191,10 +227,7 @@ final class LiveTranscriber: ObservableObject {
                 if let result {
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if result.isFinal {
-                        if !text.isEmpty {
-                            self.history.insert(TranscriptEntry(time: Date(), text: text), at: 0)
-                            if self.history.count > 100 { self.history.removeLast(self.history.count - 100) }
-                        }
+                        self.appendEntry(text)
                         self.livePartial = ""
                         if self.enabled {
                             self.teardownRecognitionOnly()
@@ -209,7 +242,7 @@ final class LiveTranscriber: ObservableObject {
                     let nsErr = error as NSError
                     let msg = error.localizedDescription
                     if !self.livePartial.isEmpty {
-                        self.history.insert(TranscriptEntry(time: Date(), text: self.livePartial), at: 0)
+                        self.appendEntry(self.livePartial)
                         self.livePartial = ""
                     }
                     // Benign silence / utterance timeout errors: seamlessly restart while still enabled
@@ -259,6 +292,17 @@ final class LiveTranscriber: ObservableObject {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
+        if let dom = router.dominantTranscriptionSpeaker() {
+            if dom.name != currentSpeaker && (now - lastSpeakerChangeTime > 0.8 || livePartial.isEmpty) {
+                if !livePartial.isEmpty {
+                    appendEntry(livePartial)
+                    livePartial = ""
+                }
+                currentSpeaker = dom.name
+                currentSpeakerIsDevice = dom.isDevice
+                lastSpeakerChangeTime = now
+            }
+        }
         let elapsed = max(0.0, min(0.5, now - lastPumpTime))
         let desired48k = UInt32((elapsed * 48000.0).rounded(.down))
         guard desired48k >= 3 else { return }
@@ -290,7 +334,7 @@ final class LiveTranscriber: ObservableObject {
             usingRouterMix = false
         }
         if !livePartial.isEmpty {
-            history.insert(TranscriptEntry(time: Date(), text: livePartial), at: 0)
+            appendEntry(livePartial)
             livePartial = ""
         }
         teardownRecognitionOnly()

@@ -30,7 +30,7 @@ done
 
 SWIFT_FLAGS=()
 SWIFT_SOURCES=("$ROOT/Sources/AudioHardware.swift" "$ROOT/Sources/RouterModel.swift" "$ROOT/Sources/ActivityTools.swift" "$ROOT/Sources/RelayMatrixApp.swift")
-FRAMEWORKS=(-framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework AppKit -framework SwiftUI -framework Speech)
+FRAMEWORKS=(-framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework AppKit -framework SwiftUI -framework Speech -framework UniformTypeIdentifiers)
 if [[ "$ENABLE_MCP" == "1" ]]; then
   SWIFT_FLAGS+=(-D ENABLE_MCP)
   SWIFT_SOURCES+=("$ROOT/Sources/MCPServer.swift")

@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import Combine
+import UniformTypeIdentifiers
 
 private typealias ViewState<Value> = SwiftUI.State<Value>
 
@@ -2446,15 +2447,28 @@ private struct ActivityPanelView: View {
                     .help("Enable or disable on-device speech transcription")
 
                 if !transcriber.history.isEmpty {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(transcriber.plainText, forType: .string)
+                    Menu {
+                        Button("Copy Transcript") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(transcriber.plainText, forType: .string)
+                        }
+                        Divider()
+                        Button("Export as Text (.txt)…") {
+                            exportTranscript(content: transcriber.plainText, ext: "txt")
+                        }
+                        Button("Export as Markdown (.md)…") {
+                            exportTranscript(content: transcriber.markdownText, ext: "md")
+                        }
+                        Button("Export as JSON (.json)…") {
+                            exportTranscript(content: transcriber.jsonText, ext: "json")
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc").font(.system(size: 11))
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 11))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Copy transcript")
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Copy or export transcript")
 
                     Button {
                         transcriber.clear()
@@ -2472,7 +2486,7 @@ private struct ActivityPanelView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 if let note = transcriber.statusNote {
                     HStack(spacing: 6) {
                         Circle()
@@ -2481,63 +2495,137 @@ private struct ActivityPanelView: View {
                         Text(note)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
                 }
 
-                if !transcriber.livePartial.isEmpty {
-                    Text(transcriber.livePartial)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .italic()
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .padding(.horizontal, 12)
-                }
-
                 if transcriber.history.isEmpty && transcriber.livePartial.isEmpty {
                     VStack(spacing: 6) {
-                        Image(systemName: "text.bubble")
+                        Image(systemName: "bubble.left.and.bubble.right")
                             .font(.title3)
                             .foregroundStyle(.tertiary)
-                        Text(transcriber.enabled ? "Listening for speech…" : "Transcription is off")
+                        Text(transcriber.enabled ? "Listening for conversation…" : "Transcription is off")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Text("Turn the switch on to transcribe \(router.sources.isEmpty ? "your default mic" : router.transcriptionTargetLabel) 100% on-device.")
+                        Text("Turn the switch on to transcribe \(router.sources.isEmpty ? "your default mic" : router.transcriptionTargetLabel) with speaker labels and timestamps.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
-                            .frame(maxWidth: 230)
+                            .frame(maxWidth: 240)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 220)
+                    .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(transcriber.history) { item in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.time, style: .time)
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundStyle(.tertiary)
-                                    Text(item.text)
-                                        .font(.system(size: 12))
-                                        .textSelection(.enabled)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                ForEach(transcriber.history) { item in
+                                    transcriptBubble(
+                                        speaker: item.speaker,
+                                        isDevice: item.isDevice,
+                                        time: item.time,
+                                        text: item.text,
+                                        isLive: false
+                                    )
+                                    .id(item.id)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                Divider().padding(.leading, 12)
+                                if !transcriber.livePartial.isEmpty {
+                                    transcriptBubble(
+                                        speaker: transcriber.currentSpeaker,
+                                        isDevice: transcriber.currentSpeakerIsDevice,
+                                        time: Date(),
+                                        text: transcriber.livePartial,
+                                        isLive: true
+                                    )
+                                    .id("live-partial")
+                                }
+                            }
+                            .padding(12)
+                        }
+                        .frame(minHeight: 240, maxHeight: 340)
+                        .onChange(of: transcriber.history.count) { _, _ in
+                            if let last = transcriber.history.last {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo(last.id, anchor: .bottom)
+                                }
+                            }
+                        }
+                        .onChange(of: transcriber.livePartial) { _, newVal in
+                            if !newVal.isEmpty {
+                                proxy.scrollTo("live-partial", anchor: .bottom)
                             }
                         }
                     }
-                    .frame(minHeight: 220, maxHeight: 320)
                 }
             }
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor).opacity(0.7)))
-        .frame(minWidth: 240, maxWidth: 320)
+        .frame(minWidth: 260, maxWidth: 360)
+    }
+
+    private func transcriptBubble(speaker: String, isDevice: Bool, time: Date, text: String, isLive: Bool) -> some View {
+        let accent: Color = isDevice ? .accentColor : speakerAccent(for: speaker)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 6, height: 6)
+                Text("\(speaker):")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                Spacer()
+                Text(formatTimestamp(time))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(isLive ? .secondary : .primary)
+                .italic(isLive)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(accent.opacity(isLive ? 0.06 : 0.09), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(accent.opacity(isLive ? 0.28 : 0.16), style: isLive ? StrokeStyle(lineWidth: 1, dash: [4, 3]) : StrokeStyle(lineWidth: 1))
+        )
+    }
+
+    private func speakerAccent(for name: String) -> Color {
+        let palette: [Color] = [.purple, .teal, .indigo, .orange, .pink, .mint]
+        let hash = abs(name.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
+        return palette[hash % palette.count]
+    }
+
+    private func exportTranscript(content: String, ext: String) {
+        let panel = NSSavePanel()
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd-HHmmss"
+        panel.nameFieldStringValue = "RelayMatrix-Transcript-\(fmt.string(from: Date())).\(ext)"
+        panel.canCreateDirectories = true
+        if ext == "json" {
+            panel.allowedContentTypes = [.json]
+        } else if ext == "md" {
+            panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        } else {
+            panel.allowedContentTypes = [.plainText]
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                log.record(.routing, "Exported transcript: \(url.lastPathComponent)")
+            } catch {
+                log.record(.error, "Export transcript failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func color(for category: EventCategory) -> Color {
@@ -3276,6 +3364,12 @@ private struct RelayManagerView: View {
 }
 
 // MARK: - Helpers
+
+private func formatTimestamp(_ date: Date) -> String {
+    let fmt = DateFormatter()
+    fmt.dateFormat = "HH:mm:ss"
+    return fmt.string(from: date)
+}
 
 private func formatDuration(_ seconds: TimeInterval) -> String {
     let total = max(0, Int(seconds.rounded()))

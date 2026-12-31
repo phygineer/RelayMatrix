@@ -504,15 +504,16 @@ final class LocalMCPServer: ObservableObject {
 
         case "get_transcription":
             guard let transcriber else { return (["error": "Transcriber unavailable."], true) }
-            let limit = max(1, min(100, (args["limit"] as? NSNumber)?.intValue ?? 25))
+            let limit = max(1, min(200, (args["limit"] as? NSNumber)?.intValue ?? 50))
             let fmt = ISO8601DateFormatter()
-            let items: [[String: Any]] = transcriber.history.prefix(limit).map { entry in
-                ["time": fmt.string(from: entry.time), "text": entry.text]
+            let items: [[String: Any]] = transcriber.history.suffix(limit).map { entry in
+                ["time": fmt.string(from: entry.time), "speaker": entry.speaker, "text": entry.text]
             }
             return ([
                 "enabled": transcriber.enabled,
                 "active": transcriber.active,
                 "status": transcriber.statusNote as Any,
+                "current_speaker": transcriber.currentSpeaker,
                 "live_partial": transcriber.livePartial,
                 "history": items
             ], false)

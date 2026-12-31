@@ -368,6 +368,21 @@ final class RouterModel: ObservableObject {
         rm_engine_tr_set(engine, enabled ? 1 : 0, enabled ? computeTranscriptionSourceMask() : 0)
     }
 
+    func dominantTranscriptionSpeaker() -> (name: String, isDevice: Bool)? {
+        guard running else { return nil }
+        var bestIdx: Int?
+        var bestPeak: Float = 0.015
+        for (i, s) in sources.enumerated() where i < inputPeaks.count && !s.muted && isSourceIncludedInTranscription(s.id) {
+            if inputPeaks[i] > bestPeak {
+                bestPeak = inputPeaks[i]
+                bestIdx = i
+            }
+        }
+        guard let idx = bestIdx else { return nil }
+        let s = sources[idx]
+        return (s.name, s.kind == .device)
+    }
+
     func drainTranscriptionMono(frames: UInt32) -> [Float]? {
         guard running, transcriptionTapActive, let engine, frames > 0 else { return nil }
         let capped = min(frames, UInt32(trFloatScratch.count / 2))
