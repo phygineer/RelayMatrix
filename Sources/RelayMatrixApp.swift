@@ -2990,11 +2990,15 @@ private func formatRate(_ rate: Double) -> String {
 }
 
 private func appIcon(for pids: [pid_t], bundleID: String? = nil) -> NSImage? {
+    for pid in pids {
+        if let parent = Hardware.enclosingApp(for: pid) {
+            return NSWorkspace.shared.icon(forFile: parent.path)
+        }
+    }
     if let bundleID {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             return NSWorkspace.shared.icon(forFile: url.path)
         }
-        // Try parent bundle ID for Electron/XPC helpers (e.g. com.openai.chat.helper -> com.openai.chat)
         var parts = bundleID.split(separator: ".")
         while parts.count > 2 {
             parts.removeLast()

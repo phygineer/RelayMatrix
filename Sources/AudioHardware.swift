@@ -2,6 +2,7 @@ import Foundation
 import CoreAudio
 import AppKit
 import AVFoundation
+import Darwin
 
 struct HardwareDevice: Identifiable, Hashable {
     let id: AudioDeviceID
@@ -88,6 +89,20 @@ enum Hardware {
             return HardwareDevice(id:object,uid:uid,name:name,inputs:input,outputs:output,rate:sampleRate(object),virtual:isVirtual)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+    static func enclosingApp(for pid: pid_t) -> (bundleID: String?, name: String, path: String)? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let len = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard len > 0 else { return nil }
+        let fullPath = String(cString: buffer)
+        guard let range = fullPath.range(of: ".app/") else { return nil }
+        let appPath = String(fullPath[..<range.upperBound].dropLast())
+        let bundle = Bundle(path: appPath)
+        let displayName = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
+        return (bundle?.bundleIdentifier, displayName, appPath)
+    }
+
     static func processes() -> [AudioProcessGroup] {
         let own = ProcessInfo.processInfo.processIdentifier
         var groups: [String:AudioProcessGroup] = [:]
@@ -95,9 +110,10 @@ enum Hardware {
             let pid = pid_t(bitPattern: uint(object,kAudioProcessPropertyPID))
             guard pid > 0, pid != own else { continue }
             let running = NSRunningApplication(processIdentifier:pid)
-            let bundle = string(object,kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 } ?? running?.bundleIdentifier
-            let key = bundle ?? "pid:\(pid)"
-            let name = running?.localizedName ?? bundle ?? "Process \(pid)"
+            let parent = enclosingApp(for: pid)
+            let rawBundle = string(object,kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 } ?? running?.bundleIdentifier
+            let key = parent?.bundleID ?? rawBundle ?? "pid:\(pid)"
+            let name = parent?.name ?? running?.localizedName ?? rawBundle ?? "Process \(pid)"
             let old = groups[key]
             groups[key] = AudioProcessGroup(id:key,name:old?.name ?? name,objects:(old?.objects ?? [])+[object],pids:(old?.pids ?? [])+[pid])
         }
