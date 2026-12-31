@@ -15,6 +15,7 @@ typedef struct {
 RMRing *rm_ring_new(void);
 void rm_ring_free(RMRing *r);
 void rm_ring_push(RMRing *r, const float *in, uint32_t frames, uint32_t channels);
+uint32_t rm_ring_pop(RMRing *r, float *stereo, uint32_t max_frames);
 void rm_ring_mix(RMRing *r, float *stereo, uint32_t frames, double inputRate, double outputRate, float gain);
 float rm_clip(float x);
 #endif

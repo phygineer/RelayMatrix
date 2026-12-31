@@ -24,6 +24,21 @@ void rm_ring_push(RMRing *r,const float *in,uint32_t n,uint32_t ch) {
     }
     atomic_store_explicit(&r->write,w+n,memory_order_release);
 }
+uint32_t rm_ring_pop(RMRing *r,float *stereo,uint32_t max_frames) {
+    if (!r || !stereo || max_frames==0) return 0;
+    uint64_t rd=atomic_load_explicit(&r->read,memory_order_relaxed);
+    uint64_t w=atomic_load_explicit(&r->write,memory_order_acquire);
+    uint64_t avail=w-rd;
+    if(avail==0) return 0;
+    uint32_t n=(uint32_t)(avail<max_frames?avail:max_frames);
+    for(uint32_t i=0;i<n;i++){
+        uint32_t p=(uint32_t)((rd+i)%RM_RING_CAPACITY)*2;
+        stereo[2*i]=r->samples[p];
+        stereo[2*i+1]=r->samples[p+1];
+    }
+    atomic_store_explicit(&r->read,rd+n,memory_order_release);
+    return n;
+}
 void rm_ring_mix(RMRing *r,float *out,uint32_t n,double ir,double orate,float gain) {
     if(!r || !out || ir<=0 || orate<=0 || n==0) return;
     uint64_t rd=atomic_load_explicit(&r->read,memory_order_relaxed);

@@ -91,6 +91,20 @@ struct RelayMatrixApp: App {
 
                 Divider()
 
+                Button(router.recordingState == .idle ? "Start Recording" : "Stop Recording") {
+                    if router.recordingState == .idle { router.startRecording() }
+                    else { router.stopRecording() }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!router.running)
+
+                Button(router.recordingState == .paused ? "Resume Recording" : "Pause Recording") {
+                    router.toggleRecordingPause()
+                }
+                .disabled(router.recordingState == .idle)
+
+                Divider()
+
                 Button("Refresh Devices & Apps") { router.refresh() }
                     .keyboardShortcut("r", modifiers: [.command])
 
@@ -306,6 +320,43 @@ struct Workspace: View {
                 .help("Patch actions")
 
                 if router.running {
+                    if router.recordingState == .idle {
+                        Button {
+                            router.startRecording()
+                        } label: {
+                            Label("Record", systemImage: "record.circle")
+                                .foregroundStyle(.red)
+                        }
+                        .help("Start stereo WAV recording (⇧⌘R)")
+                    } else {
+                        Button {
+                            router.toggleRecordingPause()
+                        } label: {
+                            Label(
+                                router.recordingState == .paused ? "Resume Rec" : "Pause Rec",
+                                systemImage: router.recordingState == .paused ? "play.circle" : "pause.circle"
+                            )
+                            .foregroundStyle(.orange)
+                        }
+                        .help(router.recordingState == .paused ? "Resume recording" : "Pause recording")
+
+                        Button {
+                            router.stopRecording()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(router.recordingState == .paused ? Color.orange : Color.red)
+                                    .frame(width: 7, height: 7)
+                                Text(formatDuration(router.recordingDuration))
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 9))
+                            }
+                            .foregroundStyle(router.recordingState == .paused ? Color.orange : Color.red)
+                        }
+                        .help("Stop and save WAV recording (⇧⌘R)")
+                    }
+
                     Button {
                         router.togglePause()
                     } label: {
@@ -1796,6 +1847,38 @@ private struct MenuBarWidgetView: View {
                 }
             }
 
+            if router.running {
+                HStack(spacing: 8) {
+                    if router.recordingState == .idle {
+                        Button {
+                            router.startRecording()
+                        } label: {
+                            Label("Record WAV", systemImage: "record.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                    } else {
+                        Button {
+                            router.toggleRecordingPause()
+                        } label: {
+                            Label(router.recordingState == .paused ? "Resume" : "Pause Rec", systemImage: router.recordingState == .paused ? "play.fill" : "pause.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+
+                        Button {
+                            router.stopRecording()
+                        } label: {
+                            Label("Stop \(formatDuration(router.recordingDuration))", systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                    }
+                }
+            }
+
             Toggle("On-Device Transcription", isOn: $transcriber.enabled)
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -1895,6 +1978,9 @@ private struct ActivityPanelView: View {
                         if showControlWidget { controlWidget }
                     }
                 }
+
+                // Recording Strip (Start / Pause / Resume / Stop + Reveal in Finder)
+                recordingBar
 
                 // Event Log + Transcription Split
                 HStack(alignment: .top, spacing: 14) {
@@ -2046,6 +2132,98 @@ private struct ActivityPanelView: View {
         .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor).opacity(0.7)))
+    }
+
+    // Recording Bar (Start / Pause / Resume / Stop)
+    private var recordingBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(router.recordingState == .recording ? Color.red : router.recordingState == .paused ? Color.orange : Color.secondary.opacity(0.4))
+                    .frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(router.recordingState == .recording ? "Recording WAV · \(formatDuration(router.recordingDuration))"
+                         : router.recordingState == .paused ? "Recording Paused · \(formatDuration(router.recordingDuration))"
+                         : "Audio Recorder")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(router.recordingState == .idle
+                         ? "Saves stereo 16-bit WAV to ~/Music/Relay Matrix"
+                         : "Capturing \(router.effectiveRecordingDestination?.name ?? "output")")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if !router.destinations.isEmpty {
+                Picker("Bus", selection: Binding<UUID?>(
+                    get: { router.effectiveRecordingDestination?.id },
+                    set: { router.recordingDestinationID = $0 }
+                )) {
+                    ForEach(router.destinations) { dest in
+                        Text(dest.name).tag(Optional(dest.id))
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 155)
+                .disabled(router.recordingState != .idle)
+                .help("Choose which output mix bus to record")
+            }
+
+            if router.recordingState == .idle {
+                Button {
+                    router.startRecording()
+                } label: {
+                    Label("Record", systemImage: "record.circle")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.small)
+                .disabled(!router.running)
+                .help(router.running ? "Start recording selected output bus (⇧⌘R)" : "Start live audio routing first")
+            } else {
+                Button {
+                    router.toggleRecordingPause()
+                } label: {
+                    Label(router.recordingState == .paused ? "Resume" : "Pause",
+                          systemImage: router.recordingState == .paused ? "play.fill" : "pause.fill")
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .controlSize(.small)
+
+                Button {
+                    router.stopRecording()
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.small)
+            }
+
+            if let last = router.lastRecordingURL {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([last])
+                } label: {
+                    Label("Show File", systemImage: "folder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Reveal \(last.lastPathComponent) in Finder")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(router.recordingState == .recording ? Color.red.opacity(0.45)
+                              : router.recordingState == .paused ? Color.orange.opacity(0.45)
+                              : Color(nsColor: .separatorColor).opacity(0.7))
+        )
     }
 
     // Event Log Table
@@ -2980,6 +3158,11 @@ private struct RelayManagerView: View {
 }
 
 // MARK: - Helpers
+
+private func formatDuration(_ seconds: TimeInterval) -> String {
+    let total = max(0, Int(seconds.rounded()))
+    return String(format: "%02d:%02d", total / 60, total % 60)
+}
 
 private func formatRate(_ rate: Double) -> String {
     if rate <= 0 { return "—" }

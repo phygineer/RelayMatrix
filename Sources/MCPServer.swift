@@ -415,6 +415,45 @@ final class LocalMCPServer: ObservableObject {
             }
             return (["ok": true, "paused": router.paused, "status": router.status], false)
 
+        case "get_recording_status":
+            return ([
+                "state": router.recordingState.rawValue,
+                "duration_seconds": router.recordingDuration,
+                "destination": router.effectiveRecordingDestination?.name as Any,
+                "last_recording_path": router.lastRecordingURL?.path as Any
+            ], false)
+
+        case "start_recording":
+            if let dq = args["destination"] as? String, !dq.isEmpty, let dest = findDestination(dq, in: router) {
+                router.recordingDestinationID = dest.id
+            }
+            router.startRecording()
+            return ([
+                "ok": router.recordingState == .recording,
+                "state": router.recordingState.rawValue,
+                "destination": router.effectiveRecordingDestination?.name as Any,
+                "error": router.error as Any
+            ], router.recordingState != .recording)
+
+        case "pause_recording":
+            guard router.recordingState == .recording else { return (["error": "No active recording to pause."], true) }
+            router.pauseRecording()
+            return (["ok": true, "state": router.recordingState.rawValue, "duration_seconds": router.recordingDuration], false)
+
+        case "resume_recording":
+            guard router.recordingState == .paused else { return (["error": "Recording is not paused."], true) }
+            router.resumeRecording()
+            return (["ok": true, "state": router.recordingState.rawValue, "duration_seconds": router.recordingDuration], false)
+
+        case "stop_recording":
+            guard router.recordingState != .idle else { return (["error": "No recording is active."], true) }
+            router.stopRecording()
+            return ([
+                "ok": true,
+                "state": router.recordingState.rawValue,
+                "saved_path": router.lastRecordingURL?.path as Any
+            ], false)
+
         case "get_activity_log":
             guard let activityLog else { return (["error": "Activity log unavailable."], true) }
             let category = (args["category"] as? String)?.lowercased()
@@ -619,6 +658,13 @@ final class LocalMCPServer: ObservableObject {
             schema("toggle_pause", "Pause or resume live audio routing while keeping the audio graph warm.", props: [
                 "paused": ["type": "boolean", "description": "Optional explicit paused state (omit to toggle)"]
             ]),
+            schema("get_recording_status", "Get current WAV recording state (idle/recording/paused), duration, target bus, and last saved file path.", props: [:]),
+            schema("start_recording", "Start recording a live output bus to a stereo 16-bit WAV file in ~/Music/Relay Matrix.", props: [
+                "destination": ["type": "string", "description": "Optional destination name/UID to record (defaults to primary monitor)"]
+            ]),
+            schema("pause_recording", "Pause the active WAV recording without closing the file.", props: [:]),
+            schema("resume_recording", "Resume a paused WAV recording.", props: [:]),
+            schema("stop_recording", "Stop and finalize the WAV recording, returning the saved file path.", props: [:]),
             schema("get_activity_log", "Read recent Relay Matrix activity log events.", props: [
                 "category": ["type": "string", "enum": ["Routing", "Devices", "MCP", "Errors"], "description": "Optional category filter"],
                 "limit": ["type": "integer", "description": "Maximum events to return (default 50)"]

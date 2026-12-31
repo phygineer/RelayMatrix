@@ -16,4 +16,8 @@ void rm_engine_master(RMEngine *e,uint32_t destination,float gain);
 float rm_engine_input_peak(RMEngine *e,uint32_t source);
 float rm_engine_output_peak(RMEngine *e,uint32_t destination);
 uint64_t rm_engine_xruns(RMEngine *e);
+// Recording state: 0 = off, 1 = recording, 2 = paused.
+void rm_engine_rec_set(RMEngine *e,int32_t state,uint32_t destination);
+uint32_t rm_engine_rec_drain(RMEngine *e,float *stereo,uint32_t max_frames);
+double rm_engine_rec_rate(RMEngine *e,uint32_t destination);
 #endif
