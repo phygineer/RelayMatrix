@@ -20,8 +20,10 @@ This source project includes the application, Core Audio routing engine, portabl
 - **Core Audio Engine & Bluetooth Auto-Recovery:**
   - Mix built-in, USB, Bluetooth, and virtual input devices (up to 12 sources × 12 destinations) alongside macOS 14.2+ per-app Core Audio process taps.
   - Automatic Bluetooth duplex priming (`rm_prime_inputs`) and seamless graph recovery when AirPods switch between 48 kHz and 24 kHz.
-  - Instant **Pause / Resume** (`⌘P`) that mutes outputs while keeping the Core Audio graph warm, and **Stop Audio** (`⌘.`).
-- **Local MCP Server (23 Tools):** Optional loopback-only MCP server so AI agents can inspect endpoints, configure mix-minus, control routing, read event logs, and trigger on-device listening & transcription. See [Docs/MCP.md](Docs/MCP.md) for the full tool reference and client setup.
+  - Instant **Pause / Resume** (`⌘P`), per-source mute (clickable mic icon) + **Mute All**, **Stop Audio** (`⌘.`), and real-time stereo WAV recording (**All Sources Group Mix**, custom source group, single source, or output bus).
+- **Local MCP Server (30 Tools):** Optional loopback-only MCP server so AI agents can inspect endpoints, configure mix-minus, control routing, record WAVs, read event logs, and trigger on-device listening & transcription. See [Docs/MCP.md](Docs/MCP.md) for the full tool reference and client setup.
+
+![Activity panel with live widgets, group WAV recorder, event log, and on-device conversation transcription](Docs/activity.png)
 
 ## Architecture
 

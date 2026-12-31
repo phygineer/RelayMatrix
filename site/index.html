@@ -179,13 +179,18 @@ chmod +x Scripts/*.sh
       </section>
 
       <section id="activity">
-        <h2>Activity Panel, Live Widgets &amp; Transcription</h2>
+        <h2>Activity Panel, Recording, Live Widgets &amp; Transcription</h2>
         <ul>
           <li><strong>3 Customizable Live Widgets:</strong> Toggle <em>Signal &amp; Routes</em> (real-time peak meters &amp; active sends), <em>Engine Health</em> (XRuns, virtual mics, sample rates), and <em>Speech &amp; Control</em> (quick Transcription &amp; MCP toggles) via the <strong>Widgets</strong> menu.</li>
-          <li><strong>Event Log:</strong> Filterable by <code>Routing</code>, <code>Devices</code>, <code>MCP</code>, and <code>Errors</code>, with search, Copy, and Clear.</li>
-          <li><strong>On-Device Transcription History:</strong> Off by default. Enable it in <strong>Activity</strong> (or the Menu Bar widget) to transcribe your default microphone <strong>100% on-device</strong> using Apple's <code>Speech</code> framework (<code>requiresOnDeviceRecognition = true</code>).</li>
-          <li><strong>Menu Bar Live Widget:</strong> Always accessible in the top macOS menu bar with Start/Pause/Stop, live stats, and Transcription toggle.</li>
+          <li><strong>Stereo WAV Audio Recorder:</strong> Record <strong>All Sources (Group Mix)</strong>, a custom source group, a single source, or a specific output bus with <strong>Record / Pause / Resume / Stop</strong> (`⇧⌘R`) and one-click Finder reveal.</li>
+          <li><strong>Conversation-Style On-Device Transcription:</strong> Off by default. Enable it in <strong>Activity</strong> (or the Menu Bar widget) to transcribe <strong>All Sources (Group Mix)</strong> <strong>100% on-device</strong> with automatic speaker/app attribution (<code>Grok Bot:</code>, <code>Claude:</code>, <code>AirPods Pro:</code>), <code>HH:mm:ss</code> timestamps, and export to <code>.txt</code>, <code>.md</code>, or <code>.json</code>.</li>
+          <li><strong>Event Log &amp; Menu Bar Widget:</strong> Filterable event log (<code>Routing</code>, <code>Devices</code>, <code>MCP</code>, <code>Errors</code>) plus a live top menu bar mini-widget.</li>
         </ul>
+
+        <div class="screenshot-wrap">
+          <img src="assets/activity.png" alt="Relay Matrix Activity panel with live widgets, WAV recorder, event log, and conversation transcription" />
+          <div class="screenshot-caption">Live Activity panel showing 3 telemetry widgets (0 XRuns at 24/48 kHz), Group Mix WAV Recorder, Event Log, Local MCP, and on-device conversation transcription with speaker labels &amp; timestamps.</div>
+        </div>
       </section>
 
       <section id="permissions">
