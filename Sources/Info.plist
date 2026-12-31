@@ -6,6 +6,7 @@
     <key>CFBundleIdentifier</key><string>com.phygineer.relaymatrix.local</string>
     <key>CFBundleName</key><string>Relay Matrix</string>
     <key>CFBundleDisplayName</key><string>Relay Matrix</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -13,5 +14,6 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Relay Matrix captures the audio input devices you select and routes them to your chosen audio destinations.</string>
     <key>NSAudioCaptureUsageDescription</key><string>Relay Matrix captures outgoing audio only from the application processes you select, to mix and route it locally.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Relay Matrix optionally transcribes audio on-device when you enable Transcription History.</string>
 </dict>
 </plist>

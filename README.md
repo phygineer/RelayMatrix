@@ -6,20 +6,22 @@ A native SwiftUI audio router, not tied to any specific assistant or application
 
 This source project includes the application, Core Audio routing engine, portable DSP tests and scripts that build/install independent virtual audio endpoints. It does not include a prebuilt signed application or a third-party driver binary. Tested on an Apple Silicon Mac mini with AirPods and two independently installed RelayMic drivers. See [validation results](Tests/VALIDATION.md) for the tested paths and remaining hardware checks.
 
-![Saved three-source patch with two exclusions and an AirPods monitor](Docs/matrix.png)
+![Relay Matrix native macOS routing matrix](Docs/matrix.png)
 
 ## What you can do
 
-- Add up to 12 sources and 12 destinations using Core Audio's audio-device list.
-- Mix built-in, USB, Bluetooth and compatible virtual input devices.
-- Add running application audio using native macOS process taps (macOS 14.2+), grouped by process bundle ID.
-- Route any set of sources to any destination. Each cell is a separate send with enable and gain.
-- Feed speakers with a selected mix; speakers are ordinary destination buses, not a special hardcoded monitor.
-- Create separate virtual microphone endpoints with the included installer; each is also a selectable loopback output.
-- Set a destination's mix-minus exclusion. Its excluded source cannot be sent to that destination.
-- Adjust per-destination master gain/mute while running, view peak meters and underrun counts, and switch sends on/off.
-- Save patch configuration locally across launches. No automatic audio start, recording or network transfer.
-- Stop immediately using **Stop audio** or Command-Period. **All sends off** silences the matrix but keeps the streams/taps active.
+- **Native macOS 5-Tab Workspace (`Matrix | Apps | Activity | Relays | Setup`) + Menu Bar Mini-Widget:**
+  - **Matrix:** Crisp macOS hairline routing grid with `.mini` switches, sliders, live peak meters, real `.app` icons, per-column master faders/mutes, and mix-minus exclusions.
+  - **Apps (Application Picker):** Pick any running audio app to plug inputs into its virtual mic (auto-applying mix-minus), route its audio out, mute direct playback, or enable/disable all sends in one click.
+  - **Activity & Live Widgets:** 3 toggleable live telemetry widgets (Signal & Routes, Engine Health, Speech & Control), filterable Event Log, and optional **100% on-device Transcription History** (`Speech.framework`).
+  - **Relays (In-App Relay Manager):** Create (`RelayMic01`–`RelayMic12`), inspect, remove, and reload Core Audio HAL virtual microphones directly inside the app with macOS admin prompts—no reboot required.
+  - **Setup (Permissions & Local MCP):** Unified permissions readiness panel (Microphone, System Audio Recording, Virtual Mics) plus an optional **Local MCP Server** (`127.0.0.1:47621`, off by default) for AI assistant control.
+  - **Menu Bar Live Widget:** Instant status, Start/Pause/Stop, and Transcription toggle from the macOS menu bar.
+- **Core Audio Engine & Bluetooth Auto-Recovery:**
+  - Mix built-in, USB, Bluetooth, and virtual input devices (up to 12 sources × 12 destinations) alongside macOS 14.2+ per-app Core Audio process taps.
+  - Automatic Bluetooth duplex priming (`rm_prime_inputs`) and seamless graph recovery when AirPods switch between 48 kHz and 24 kHz.
+  - Instant **Pause / Resume** (`⌘P`) that mutes outputs while keeping the Core Audio graph warm, and **Stop Audio** (`⌘.`).
+- **Local MCP Server (23 Tools):** Optional loopback-only MCP server so AI agents can inspect endpoints, configure mix-minus, control routing, read event logs, and trigger on-device listening & transcription. See [Docs/MCP.md](Docs/MCP.md) for the full tool reference and client setup.
 
 ## Architecture
 
@@ -69,7 +71,7 @@ Relay Matrix does not ship an experimental custom privileged driver. Instead it 
    ./Scripts/run.sh
    ```
 
-   The build script creates `build/Relay Matrix.app`, using the selected Apple SDK and Apple Silicon compiler. It signs the app ad hoc for local development; no paid developer account is needed for a local build. A freshly built app can also be opened from Finder, or:
+   The build script creates `build/Relay Matrix.app` with the bundled app icon (`Sources/AppIcon.icns`) and optional Local MCP server (`--with-mcp` by default, or `./Scripts/build.sh --no-mcp` to compile without MCP). It signs the app ad hoc for local development; no paid developer account is needed for a local build. A freshly built app can also be opened from Finder, or:
 
    ```bash
    open "build/Relay Matrix.app"

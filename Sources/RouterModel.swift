@@ -36,15 +36,19 @@ final class RouterModel: ObservableObject {
     @Published private(set) var processes: [AudioProcessGroup] = []
     @Published private(set) var running = false
     @Published private(set) var starting = false
+    @Published private(set) var paused = false
     @Published private(set) var inputPeaks: [Float] = []
     @Published private(set) var outputPeaks: [Float] = []
     @Published private(set) var xruns: UInt64 = 0
     @Published var error: String?
     @Published private(set) var status = "Offline · configure a patch, then start."
+    var onEvent: ((String, String) -> Void)?
     private var engine: OpaquePointer?
     private var taps: [ProcessTap] = []
     private var fingerprints: [HardwareDevice] = []
     private var processFingerprints: [String:Set<AudioObjectID>] = [:]
+    private var primer: OpaquePointer?
+    private var recoveries: [TimeInterval] = []
     private var tick = 0
     private var pendingStart = UUID()
     private let storageKey = "RelayMatrix.patch.v1"
@@ -175,11 +179,18 @@ final class RouterModel: ObservableObject {
     func clearSends() {
         patch.sends.removeAll(); syncGains();save()
     }
+    func togglePause() {
+        guard running else { return }
+        paused.toggle()
+        syncGains()
+        status = paused ? "Paused · audio muted (graph stays warm)" : "Live · audio stays on this Mac"
+        onEvent?("routing", paused ? "Paused audio routing" : "Resumed audio routing")
+    }
     func resetPatch() { guard editable else {return}; patch=Patch();save() }
     private func syncGains() {
         guard let engine else { return }
         for (di,d) in patch.destinations.enumerated() {
-            rm_engine_master(engine,UInt32(di),d.muted ? 0 : Float(d.master))
+            rm_engine_master(engine,UInt32(di),(paused || d.muted) ? 0 : Float(d.master))
             for (si,s) in patch.sources.enumerated() {
                 let r=send(s,d)
                 rm_engine_gain(engine,UInt32(si),UInt32(di),r.enabled && !blocked(s,d) ? Float(r.level) : 0)
@@ -210,6 +221,7 @@ final class RouterModel: ObservableObject {
         guard !sources.isEmpty && !destinations.isEmpty else {error="Add at least one source and destination first.";return}
         guard sources.count<=12 && destinations.count<=12 else {error="Maximum 12 sources and 12 destinations.";return}
         guard activeSendCount>0 else {error="Enable at least one send in the matrix first.";return}
+        recoveries.removeAll()
         starting=true;status="Requesting access and preparing audio…"
         let token=UUID();pendingStart=token
         if sources.contains(where: {$0.kind == .device}) {
@@ -217,8 +229,51 @@ final class RouterModel: ObservableObject {
             guard pendingStart==token else {return}
             if !granted { starting=false;status="Offline";error="Microphone permission is needed. Enable it in System Settings → Privacy & Security → Microphone.";return }
         }
+        refresh()
+        let expected = processes.filter { group in
+            sources.contains { $0.kind == .application && $0.key == group.id }
+        }
+        processFingerprints = Dictionary(uniqueKeysWithValues: expected.map { ($0.id,Set($0.objects)) })
+        await prepare(token, recovering:false)
+    }
+    private func sameProcesses(_ groups:[AudioProcessGroup]) -> Bool {
+        processFingerprints.allSatisfy { key,ids in
+            groups.contains { $0.id==key && Set($0.objects)==ids }
+        }
+    }
+    private func selected(_ list:[HardwareDevice]) -> [HardwareDevice] {
+        let keys=Set(sources.filter{$0.kind == .device}.map(\.key) + destinations.map(\.uid))
+        return list.filter { keys.contains($0.uid) }.sorted { $0.uid < $1.uid }
+    }
+    private func prepare(_ token: UUID, recovering: Bool) async {
+        guard token==pendingStart else {return}
         do {
             try validateFeedback()
+            let bluetooth = devices.filter { device in
+                sources.contains { $0.kind == .device && $0.key == device.uid }
+                && [kAudioDeviceTransportTypeBluetooth,kAudioDeviceTransportTypeBluetoothLE]
+                    .contains(Hardware.uint(device.id,kAudioDevicePropertyTransportType))
+            }
+            if !bluetooth.isEmpty {
+                var code:Int32=0
+                primer=rm_prime_inputs(bluetooth.map(\.id),UInt32(bluetooth.count),&code)
+                guard primer != nil else {throw AudioFailure("Open Bluetooth microphone",code)}
+            }
+            if recovering || primer != nil {
+                status = recovering ? "Reconnecting audio…" : "Waiting for Bluetooth audio…"
+                var last=selected(devices), stable=0
+                for _ in 0..<20 {
+                    try await Task.sleep(nanoseconds:200_000_000)
+                    guard token==pendingStart else {return}
+                    let current=selected(Hardware.devices())
+                    stable = current==last ? stable+1 : 0
+                    last=current
+                    if stable>=4 {break}
+                }
+                guard stable>=4 else {throw AudioFailure("Audio format did not settle. Check your devices.")}
+                refresh()
+                guard sameProcesses(processes) else {throw AudioFailure("Audio application changed. Refresh and start again.")}
+            }
             var inputIDs:[AudioDeviceID]=[], tapIDs:[AudioObjectID]=[], outputIDs:[AudioDeviceID]=[]
             var newTaps:[ProcessTap]=[]
             var used:[HardwareDevice]=[], groupIDs:[String:Set<AudioObjectID>]=[:]
@@ -245,21 +300,37 @@ final class RouterModel: ObservableObject {
             syncGains()
             let result=rm_engine_start(e)
             guard result==0 else {throw AudioFailure("Start Core Audio graph",result)}
+            releasePrimer()
+            paused=false
             running=true;starting=false;status="Live · audio stays on this Mac"
+            onEvent?("routing", recovering ? "Recovered live audio graph (\(sources.count) in → \(destinations.count) out)" : "Started live routing (\(sources.count) in → \(destinations.count) out, \(activeSendCount) sends)")
             inputPeaks=Array(repeating:0,count:sources.count)
             outputPeaks=Array(repeating:0,count:destinations.count)
             tick=0;xruns=0
         } catch {
+            guard token==pendingStart else {return}
             stop()
             self.error=error.localizedDescription
+            onEvent?("error", error.localizedDescription)
         }
     }
-    func stop() {
-        pendingStart=UUID()
+    private func releasePrimer() {
+        if let primer {rm_engine_destroy(primer)}
+        primer=nil
+    }
+    private func closeGraph() {
+        releasePrimer()
         if let engine { rm_engine_destroy(engine) }
-        engine=nil;taps.removeAll();fingerprints.removeAll();processFingerprints.removeAll()
-        running=false;starting=false;inputPeaks=[];outputPeaks=[];xruns=0
+        engine=nil;taps.removeAll();fingerprints.removeAll()
+        running=false;starting=false;paused=false;inputPeaks=[];outputPeaks=[];xruns=0
+    }
+    func stop() {
+        let wasActive = running || starting
+        pendingStart=UUID()
+        closeGraph()
+        processFingerprints.removeAll()
         status="Offline · no audio is being routed."
+        if wasActive { onEvent?("routing", "Stopped audio routing") }
     }
     func meterTick() {
         guard let engine,running else {return}
@@ -267,13 +338,31 @@ final class RouterModel: ObservableObject {
         outputPeaks=destinations.indices.map { rm_engine_output_peak(engine,UInt32($0)) }
         xruns=rm_engine_xruns(engine)
         tick+=1
-        if tick%20==0 {
-            let now=Hardware.devices()
-            let groups=Hardware.processes()
-            if fingerprints.contains(where: { old in !now.contains(where: {$0.uid==old.uid && $0.id==old.id && $0.rate==old.rate && $0.inputs==old.inputs && $0.outputs==old.outputs}) }) ||
-                processFingerprints.contains(where: { key,ids in !groups.contains(where: {$0.id==key && Set($0.objects)==ids}) }) {
-                stop();refresh();error="An active audio device, format or application process changed. The patch was stopped for safety. Refresh and start again."
+        if tick%10==0 {
+            let now=Hardware.devices(), groups=Hardware.processes()
+            guard sameProcesses(groups) else {
+                stop();refresh();error="An audio application changed. Refresh and start again."
+                return
             }
+            guard let changed=fingerprints.first(where:{ !now.contains($0) }) else {return}
+            guard fingerprints.allSatisfy({ old in now.contains { $0.uid==old.uid } }) else {
+                stop();refresh();error="An audio device disconnected. Reconnect it and start again."
+                return
+            }
+            let time=ProcessInfo.processInfo.systemUptime
+            recoveries.removeAll {time-$0>30}
+            guard recoveries.count<3 else {
+                stop();refresh();error="Repeated format changes on \(changed.name). Check the device and restart."
+                return
+            }
+            recoveries.append(time)
+            onEvent?("device", "Format change detected on \(changed.name) — rebuilding graph automatically")
+            closeGraph()
+            devices=now;processes=groups
+            starting=true;status="Reconnecting \(changed.name)…"
+            let token=UUID()
+            pendingStart=token
+            Task { await prepare(token,recovering:true) }
         }
     }
 }

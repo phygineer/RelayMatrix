@@ -12,22 +12,29 @@ mode="${1:-help}"
 count="${2:-2}"
 usage() {
   cat <<'TXT'
-Usage: ./Scripts/virtual-mics.sh <build|install|uninstall|list> [count]
+Usage: ./Scripts/virtual-mics.sh <build|install|uninstall|add|remove|reload|list> [count|slot]
   build N       Build N separate stereo loopback drivers locally (no sudo).
   install N     Build and install RelayMic01 ... RelayMicNN (1–12); explicit sudo.
   uninstall N   Remove only RelayMic01 ... RelayMicNN owned by this project.
+  add [slot]    Build and install a single RelayMic slot (1–12, default next free).
+  remove <slot> Remove a single RelayMic slot (1–12).
+  reload        Restart coreaudiod so installed/removed HAL drivers take effect immediately.
   list          List this project's installed drivers.
-Reboot after installing or removing drivers. This does NOT change your system
+Reboot (or run reload) after installing or removing drivers. This does NOT change your system
 defaults or uninstall any existing BlackHole devices. Apple’s Command Line Tools package is required
 to build drivers; the source is downloaded from the official repository.
 TXT
 }
 [[ "$mode" != help && "$mode" != -h && "$mode" != --help ]] || { usage; exit 0; }
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { echo "An Apple Silicon Mac is required." >&2; exit 1; }
-[[ "$count" =~ ^([1-9]|1[0-2])$ ]] || { echo "Count must be 1 through 12." >&2; exit 1; }
 name_for() { printf 'RelayMic%02d' "$1"; }
 id_for() { printf 'com.phygineer.relaymatrix.virtual.%02d' "$1"; }
 read_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist"; }
+if [[ "$mode" == reload ]]; then
+  sudo /usr/bin/killall -9 coreaudiod 2>/dev/null || true
+  echo "Reloaded coreaudiod."
+  exit 0
+fi
 if [[ "$mode" == list ]]; then
   for i in {1..12}; do
     name="$(name_for "$i")"; path="$HAL/$name.driver"
@@ -35,6 +42,42 @@ if [[ "$mode" == list ]]; then
   done
   exit 0
 fi
+if [[ "$mode" == remove ]]; then
+  slot="${2:-}"
+  [[ "$slot" =~ ^([1-9]|1[0-2])$ ]] || { echo "Slot must be 1 through 12." >&2; exit 1; }
+  name="$(name_for "$slot")"; dest="$HAL/$name.driver"; id="$(id_for "$slot")"
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    [[ ! -L "$dest" && "$(read_id "$dest" 2>/dev/null || true)" == "$id" ]] || { echo "Refusing to remove unexpected bundle: $dest" >&2; exit 1; }
+    sudo /bin/rm -rf "$dest"
+    echo "Removed $dest"
+  else
+    echo "Not installed: $dest"
+  fi
+  exit 0
+fi
+if [[ "$mode" == add ]]; then
+  slot="${2:-}"
+  if [[ -z "$slot" ]]; then
+    for i in {1..12}; do
+      if [[ ! -d "$HAL/$(name_for "$i").driver" ]]; then slot="$i"; break; fi
+    done
+    [[ -n "$slot" ]] || { echo "All 12 RelayMic slots are already installed." >&2; exit 1; }
+  fi
+  [[ "$slot" =~ ^([1-9]|1[0-2])$ ]] || { echo "Slot must be 1 through 12." >&2; exit 1; }
+  name="$(name_for "$slot")"; id="$(id_for "$slot")"; dest="$HAL/$name.driver"
+  if [[ -d "$dest" ]]; then echo "Already installed: $dest"; exit 0; fi
+  if [[ ! -d "$OUT/$name.driver" ]]; then
+    "$0" build "$slot"
+  fi
+  sudo mkdir -p "$HAL"
+  sudo ditto "$OUT/$name.driver" "$dest"
+  sudo chown -R root:wheel "$dest"
+  sudo chmod -R go-w "$dest"
+  codesign --verify --strict "$dest"
+  echo "Installed $dest"
+  exit 0
+fi
+[[ "$count" =~ ^([1-9]|1[0-2])$ ]] || { echo "Count must be 1 through 12." >&2; exit 1; }
 if [[ "$mode" == uninstall ]]; then
   echo "Close voice/audio apps and select a normal physical mic/output before removal."
   for ((i=1;i<=count;i++)); do

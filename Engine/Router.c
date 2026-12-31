@@ -174,6 +174,23 @@ static OSStatus setup(Endpoint *ep,RMEngine *e,AudioDeviceID dev,uint32_t index,
     st=AudioUnitInitialize(ep->unit);if(!st)ep->initialized=true;
     return st;
 }
+// No output buses: capture is discarded, never stored or forwarded.
+RMEngine *rm_prime_inputs(const AudioDeviceID *inputs,uint32_t count,int32_t *error){
+    if(!inputs || !count || count>RM_MAX_ENDPOINTS || !error)return NULL;
+    RMEngine *e=calloc(1,sizeof(*e));
+    if(!e){*error=-108;return NULL;}
+    e->ni=count;
+    atomic_init(&e->errors,0);
+    for(uint32_t i=0;i<count;i++){
+        *error=setup(&e->in[i],e,inputs[i],i,true);
+        if(*error)goto fail;
+    }
+    *error=rm_engine_start(e);
+    if(!*error)return e;
+fail:
+    rm_engine_destroy(e);
+    return NULL;
+}
 RMEngine *rm_engine_create(const AudioDeviceID *inputs,const AudioObjectID *tapIDs,uint32_t ni,const AudioDeviceID *outputs,uint32_t no,int32_t *error){
     if(error)*error=0;
     if(!inputs||!outputs||!ni||!no||ni>RM_MAX_ENDPOINTS||no>RM_MAX_ENDPOINTS){if(error)*error=kAudio_ParamError;return NULL;}

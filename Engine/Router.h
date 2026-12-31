@@ -4,6 +4,8 @@
 #include <stdint.h>
 #define RM_MAX_ENDPOINTS 12
 typedef struct RMEngine RMEngine;
+// Hold selected hardware inputs open while Bluetooth negotiates duplex mode.
+RMEngine *rm_prime_inputs(const AudioDeviceID *inputs,uint32_t count,int32_t *error);
 // Return a stopped, fully configured graph, or NULL with failing OSStatus.
 RMEngine *rm_engine_create(const AudioDeviceID *inputs, const AudioObjectID *tapIDs, uint32_t inputCount,
                           const AudioDeviceID *outputs, uint32_t outputCount, int32_t *error);

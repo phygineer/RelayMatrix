@@ -16,6 +16,38 @@ import CoreAudio
     print("Use AirPods for default output");return
   }
   guard await AVCaptureDevice.requestAccess(for:.audio) else {print("Need microphone access");return}
+  // Exercise both directions of a profile switch while an output graph is live.
+  if out.rate == 48000 {
+    r.add(v[0])
+    r.addDestination(out)
+    r.setSend(r.sources[0],r.destinations[0],enabled:true)
+    r.setMaster(r.destinations[0],muted:true)
+    await r.start()
+    guard r.running else {print(r.error ?? "start failed");return}
+    var code:Int32=0
+    guard let hold=rm_prime_inputs([mic.id],1,&code) else {print(code);return}
+    var held=true
+    defer {if held {rm_engine_destroy(hold)}}
+    for expected in [24000.0,48000.0] {
+      if expected==48000 {rm_engine_destroy(hold);held=false}
+      var reconnected=false, ticks=0
+      for _ in 0..<100 {
+        try await Task.sleep(nanoseconds:100_000_000)
+        r.meterTick()
+        if r.starting {reconnected=true}
+        if let error=r.error {print(error);return}
+        if reconnected && r.running && r.devices.contains(where:{$0.uid==out.uid && $0.rate==expected}) {
+          ticks+=1
+          if ticks>=12 {break}
+        }
+      }
+      print("Profile",expected,"recovered ticks",ticks,"muted",r.destinations[0].muted)
+      guard ticks>=12, r.destinations[0].muted else {return}
+    }
+    r.stop()
+    r.resetPatch()
+    r.refresh()
+  }
   var players=[Process]()
   defer {for p in players where p.isRunning {p.terminate()}}
   for path in ["/usr/bin/afplay",dir.appendingPathComponent("player").path] {
