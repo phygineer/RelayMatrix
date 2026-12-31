@@ -2325,7 +2325,7 @@ private struct ActivityPanelView: View {
                 TextField("Filter…", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
-                    .frame(width: 110)
+                    .frame(minWidth: 70, maxWidth: 110)
 
                 Button {
                     NSPasteboard.general.clearContents()
@@ -2537,7 +2537,7 @@ private struct ActivityPanelView: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor).opacity(0.7)))
-        .frame(width: 310)
+        .frame(minWidth: 240, maxWidth: 320)
     }
 
     private func color(for category: EventCategory) -> Color {

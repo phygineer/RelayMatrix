@@ -45,15 +45,16 @@ final class ActivityLog: ObservableObject {
     }
 }
 
-/// Optional, off-by-default on-device speech transcriber using Apple's Speech framework.
+/// Optional, off-by-default speech transcriber using Apple's Speech framework.
 /// When Relay Matrix routing is live, transcribes the selected multi-source mix
-/// (default: All Sources Group Mix — your mic + all patched apps). When routing is offline,
-/// falls back cleanly to the system default microphone.
+/// (default: All Sources Group Mix — your mic + all patched apps) at 16 kHz mono.
+/// When routing is offline, falls back cleanly to the system default microphone.
 @MainActor
 final class LiveTranscriber: ObservableObject {
     @Published var enabled = false {
         didSet {
-            if enabled { start() } else { stop() }
+            if suppressDidSet { return }
+            if enabled { start() } else { stop(keepNote: false) }
         }
     }
     @Published private(set) var active = false
@@ -61,16 +62,20 @@ final class LiveTranscriber: ObservableObject {
     @Published private(set) var history: [TranscriptEntry] = []
     @Published private(set) var statusNote: String?
 
+    private var suppressDidSet = false
     private var audioEngine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var pumpTimer: Timer?
     private var lastPumpTime: TimeInterval = 0
     private var usingRouterMix = false
+    private var allowOnDevice = true
+    private var sessionToken = UUID()
     private weak var router: RouterModel?
     private weak var log: ActivityLog?
 
-    private let routerAudioFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)
+    // 16 kHz mono Float32 is Apple Speech's native rate (3:1 clean decimation from 48 kHz)
+    private let speechFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
 
     init(router: RouterModel, log: ActivityLog) {
         self.router = router
@@ -88,50 +93,66 @@ final class LiveTranscriber: ObservableObject {
         return history.reversed().map { "[\(fmt.string(from: $0.time))] \($0.text)" }.joined(separator: "\n")
     }
 
+    private func setEnabledSilently(_ value: Bool) {
+        suppressDidSet = true
+        enabled = value
+        suppressDidSet = false
+    }
+
     private func start() {
+        allowOnDevice = true
         statusNote = "Requesting Speech Recognition access…"
         SFSpeechRecognizer.requestAuthorization { [weak self] auth in
             Task { @MainActor [weak self] in
                 guard let self, self.enabled else { return }
                 guard auth == .authorized else {
-                    self.enabled = false
-                    self.statusNote = "Speech Recognition permission denied (enable in System Settings → Privacy & Security → Speech Recognition)."
+                    self.statusNote = "Speech Recognition denied — enable in System Settings → Privacy & Security → Speech Recognition."
                     self.log?.record(.error, "Speech Recognition permission denied")
+                    self.setEnabledSilently(false)
                     return
                 }
-                self.beginSession()
+                self.beginSession(isRestart: false)
             }
         }
     }
 
-    private func beginSession() {
-        guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else {
-            statusNote = "On-device speech recognizer is unavailable for the current locale."
-            enabled = false
+    private func beginSession(isRestart: Bool) {
+        guard let recognizer = SFSpeechRecognizer() ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              recognizer.isAvailable else {
+            statusNote = "Speech recognizer unavailable for current locale."
+            log?.record(.error, "Speech recognizer unavailable")
+            setEnabledSilently(false)
             return
         }
 
+        let token = UUID()
+        sessionToken = token
+
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
+        let useOnDevice = allowOnDevice && recognizer.supportsOnDeviceRecognition
+        if useOnDevice {
             req.requiresOnDeviceRecognition = true
         }
         self.request = req
 
-        let onDeviceSuffix = recognizer.supportsOnDeviceRecognition ? " (on-device)" : ""
+        let modeTag = useOnDevice ? " (on-device)" : ""
 
-        if let router, router.running, !router.sources.isEmpty, let format = routerAudioFormat {
+        if let router, router.running, !router.sources.isEmpty, let format = speechFormat {
             usingRouterMix = true
             router.setTranscriptionTapEnabled(true)
             lastPumpTime = ProcessInfo.processInfo.systemUptime
+            pumpTimer?.invalidate()
             pumpTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.pumpRouterAudio(format: format)
                 }
             }
             self.active = true
-            self.statusNote = "Transcribing \(router.transcriptionTargetLabel)\(onDeviceSuffix)"
-            self.log?.record(.routing, "Live transcription started (\(router.transcriptionTargetLabel))")
+            self.statusNote = "Transcribing \(router.transcriptionTargetLabel)\(modeTag)"
+            if !isRestart {
+                self.log?.record(.routing, "Live transcription started (\(router.transcriptionTargetLabel))")
+            }
         } else {
             usingRouterMix = false
             let engine = AVAudioEngine()
@@ -139,7 +160,8 @@ final class LiveTranscriber: ObservableObject {
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0 && format.channelCount > 0 else {
                 statusNote = "No active default microphone available for transcription."
-                enabled = false
+                log?.record(.error, statusNote!)
+                setEnabledSilently(false)
                 return
             }
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
@@ -150,19 +172,22 @@ final class LiveTranscriber: ObservableObject {
                 try engine.start()
                 self.audioEngine = engine
                 self.active = true
-                self.statusNote = "Transcribing default mic\(onDeviceSuffix)"
-                self.log?.record(.routing, "Live transcription started (default mic)")
+                self.statusNote = "Transcribing default mic\(modeTag)"
+                if !isRestart {
+                    self.log?.record(.routing, "Live transcription started (default mic)")
+                }
             } catch {
                 input.removeTap(onBus: 0)
                 statusNote = error.localizedDescription
-                enabled = false
+                log?.record(.error, "Transcription audio error: \(error.localizedDescription)")
+                setEnabledSilently(false)
                 return
             }
         }
 
         self.task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.sessionToken == token else { return }
                 if let result {
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if result.isFinal {
@@ -171,52 +196,93 @@ final class LiveTranscriber: ObservableObject {
                             if self.history.count > 100 { self.history.removeLast(self.history.count - 100) }
                         }
                         self.livePartial = ""
+                        if self.enabled {
+                            self.teardownRecognitionOnly()
+                            self.beginSession(isRestart: true)
+                        }
+                        return
                     } else {
                         self.livePartial = text
                     }
                 }
                 if let error, self.active {
+                    let nsErr = error as NSError
+                    let msg = error.localizedDescription
                     if !self.livePartial.isEmpty {
                         self.history.insert(TranscriptEntry(time: Date(), text: self.livePartial), at: 0)
                         self.livePartial = ""
                     }
-                    self.statusNote = error.localizedDescription
+                    // Benign silence / utterance timeout errors: seamlessly restart while still enabled
+                    let isSilenceTimeout = nsErr.code == 1110 || nsErr.code == 203 || nsErr.code == 301 || msg.localizedCaseInsensitiveContains("no speech")
+                    if isSilenceTimeout && self.enabled {
+                        self.teardownRecognitionOnly()
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        if self.enabled && self.sessionToken == token {
+                            self.beginSession(isRestart: true)
+                        }
+                        return
+                    }
+                    // If on-device assets aren't available yet, fall back once to standard Apple Speech
+                    if self.allowOnDevice && self.enabled {
+                        self.allowOnDevice = false
+                        self.log?.record(.error, "On-device speech unavailable (\(msg)) — retrying with standard Speech")
+                        self.teardownRecognitionOnly()
+                        self.beginSession(isRestart: true)
+                        return
+                    }
+                    self.statusNote = "Transcription error: \(msg)"
+                    self.log?.record(.error, "Transcription stopped: \(msg) (code \(nsErr.code))")
                     self.stop(keepNote: true)
-                    self.enabled = false
+                    self.setEnabledSilently(false)
                 }
             }
         }
+    }
+
+    private func teardownRecognitionOnly() {
+        task?.cancel()
+        task = nil
+        request?.endAudio()
+        request = nil
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        audioEngine = nil
     }
 
     private func pumpRouterAudio(format: AVAudioFormat) {
         guard active, usingRouterMix, let router, let req = request else { return }
         guard router.running else {
             stop(keepNote: false)
-            enabled = false
+            setEnabledSilently(false)
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = max(0.0, min(0.5, now - lastPumpTime))
-        let desired = UInt32((elapsed * 48000.0).rounded(.down))
-        guard desired > 0 else { return }
+        let desired48k = UInt32((elapsed * 48000.0).rounded(.down))
+        guard desired48k >= 3 else { return }
         lastPumpTime = now
 
-        guard let mono = router.drainTranscriptionMono(frames: desired), !mono.isEmpty,
-              let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(mono.count)) else {
+        guard let mono48k = router.drainTranscriptionMono(frames: desired48k), mono48k.count >= 3 else { return }
+        // Clean 3:1 box-filter decimation (48 kHz → 16 kHz)
+        let outCount = mono48k.count / 3
+        guard outCount > 0,
+              let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(outCount)) else {
             return
         }
-        pcm.frameLength = AVAudioFrameCount(mono.count)
+        pcm.frameLength = AVAudioFrameCount(outCount)
         if let ch0 = pcm.floatChannelData?[0] {
-            mono.withUnsafeBufferPointer { src in
-                if let base = src.baseAddress {
-                    ch0.update(from: base, count: mono.count)
-                }
+            for i in 0..<outCount {
+                let b = i * 3
+                ch0[i] = (mono48k[b] + mono48k[b + 1] + mono48k[b + 2]) / 3.0
             }
         }
         req.append(pcm)
     }
 
     func stop(keepNote: Bool = false) {
+        sessionToken = UUID()
         pumpTimer?.invalidate()
         pumpTimer = nil
         if usingRouterMix {
@@ -227,15 +293,7 @@ final class LiveTranscriber: ObservableObject {
             history.insert(TranscriptEntry(time: Date(), text: livePartial), at: 0)
             livePartial = ""
         }
-        task?.cancel()
-        task = nil
-        request?.endAudio()
-        request = nil
-        if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        audioEngine = nil
+        teardownRecognitionOnly()
         if active {
             active = false
             log?.record(.routing, "Live transcription stopped")
