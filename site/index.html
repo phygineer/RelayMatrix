@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relay Matrix — User Guide &amp; MCP Documentation</title>
+  <meta name="description" content="Native macOS SwiftUI and Core Audio patchbay for Apple Silicon with per-app process taps, mix-minus virtual microphones, on-device transcription, and a local MCP server." />
+  <link rel="icon" type="image/png" href="assets/AppIcon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview">
+        <img src="assets/AppIcon.png" alt="Relay Matrix Icon" />
+        <span>Relay Matrix</span>
+      </a>
+      <div class="top-actions">
+        <button class="btn" id="themeToggle" type="button" aria-label="Toggle theme">Theme</button>
+        <a class="btn primary" href="https://github.com/phygineer/RelayMatrix" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <h4>User Guide</h4>
+      <nav id="toc">
+        <a href="#overview">Overview</a>
+        <a href="#workspace">Workspace &amp; Tabs</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#relays">Relays &amp; Mix-Minus</a>
+        <a href="#activity">Activity, Widgets &amp; Speech</a>
+        <a href="#permissions">Permissions &amp; Privacy</a>
+        <a href="#mcp">Local MCP Server (23 Tools)</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+      </nav>
+    </aside>
+
+    <main>
+      <section id="overview">
+        <div class="hero">
+          <img class="hero-icon" src="assets/AppIcon.png" alt="Relay Matrix App Icon" />
+          <div>
+            <h1>Relay Matrix</h1>
+            <p>Native macOS Core Audio patchbay for Apple Silicon — route microphones, running apps, speakers, and independent mix-minus virtual mics with zero cloud dependencies.</p>
+            <div class="badges">
+              <span class="badge">v0.1.0</span>
+              <span class="badge">Apple Silicon</span>
+              <span class="badge">macOS 14.2+</span>
+              <span class="badge teal">100% Local Audio</span>
+              <span class="badge teal">23 MCP Tools</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <h3>Per-App Process Taps</h3>
+            <p>Capture audio directly from individual apps (ChatGPT, Grok, Chrome, Zoom) using native macOS 14.2+ Core Audio process taps with optional direct-playback muting.</p>
+          </div>
+          <div class="card">
+            <h3>Independent Mix-Minus</h3>
+            <p>Every output column is its own stereo mix bus with gain, master volume, mute, and feedback-protected mix-minus exclusions so voice apps never hear themselves.</p>
+          </div>
+          <div class="card">
+            <h3>AirPods Auto-Recovery</h3>
+            <p>Automatically primes Bluetooth duplex mode and rebuilds the Core Audio graph cleanly when AirPods switch between 48 kHz and 24 kHz.</p>
+          </div>
+        </div>
+
+        <div class="screenshot-wrap">
+          <img src="assets/matrix.png" alt="Relay Matrix routing grid" />
+          <div class="screenshot-caption">Native macOS routing matrix with per-app captures, mix-minus virtual microphones, and real-time send levels.</div>
+        </div>
+      </section>
+
+      <section id="workspace">
+        <h2>Workspace &amp; Tabs</h2>
+        <p>Everything lives inside one unified macOS window — no external terminals or scattered popups required:</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. Matrix</h3>
+            <p>Hairline N×M routing grid (up to 12 inputs × 12 outputs) with compact switches, send sliders, slim peak meters, master faders, and mix-minus pickers.</p>
+          </div>
+          <div class="card">
+            <h3>2. Apps (Application Picker)</h3>
+            <p>Pick any running audio app, plug inputs into its assigned virtual mic (with automatic mix-minus), route its audio out, or toggle all sends at once.</p>
+          </div>
+          <div class="card">
+            <h3>3. Activity &amp; Live Widgets</h3>
+            <p>Three toggleable live telemetry widgets, a filterable Event Log, and optional 100% on-device Transcription History.</p>
+          </div>
+          <div class="card">
+            <h3>4. Relays &amp; 5. Setup</h3>
+            <p>Create, inspect, delete, and reload Core Audio virtual mics in <strong>Relays</strong>, and manage macOS permissions + the optional Local MCP Server in <strong>Setup</strong>.</p>
+          </div>
+        </div>
+
+        <div class="screenshot-wrap">
+          <img src="assets/start.png" alt="Relay Matrix onboarding view" />
+          <div class="screenshot-caption">First-run workspace with one-click sidebar endpoint picker, 3-step onboarding, and unified glass toolbar.</div>
+        </div>
+      </section>
+
+      <section id="quickstart">
+        <h2>Quick Start</h2>
+        <p>Requires an Apple Silicon Mac on macOS 14.2+ with Apple Command Line Tools (<code>xcode-select --install</code>). Full Xcode is not required.</p>
+
+        <div class="code-block">
+          <button class="copy-btn" data-copy>Copy</button>
+          <pre>git clone https://github.com/phygineer/RelayMatrix.git
+cd RelayMatrix
+chmod +x Scripts/*.sh
+./Scripts/test.sh
+./Scripts/build.sh
+./Scripts/run.sh</pre>
+        </div>
+
+        <h3>Build Options</h3>
+        <ul>
+          <li><code>./Scripts/build.sh</code> — Builds <code>build/Relay Matrix.app</code> with the bundled icon, Relay Manager script, and Local MCP Server (off by default).</li>
+          <li><code>./Scripts/build.sh --no-mcp</code> — Compiles a lean build with all MCP code and UI stripped out.</li>
+          <li><code>./Scripts/live.sh</code> — Runs the live hardware AirPods 48 ↔ 24 kHz recovery and two-player mix-minus probe.</li>
+        </ul>
+
+        <h3>Keyboard Shortcuts</h3>
+        <table>
+          <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><code>⌘ Return</code></td><td>Start / Stop live audio routing</td></tr>
+            <tr><td><code>⌘ P</code></td><td>Pause / Resume live audio (keeps Core Audio graph warm)</td></tr>
+            <tr><td><code>⌘ .</code></td><td>Emergency Stop audio immediately</td></tr>
+            <tr><td><code>⌘ R</code></td><td>Refresh connected audio devices, running apps, and relays</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="relays">
+        <h2>Relays (Virtual Microphones) &amp; Mix-Minus</h2>
+        <p>Relay Matrix builds independent two-channel Core Audio HAL loopback drivers (<code>RelayMic01</code> through <code>RelayMic12</code>) from pinned upstream BlackHole v0.6.1 source, each with its own bundle identifier and UID namespace.</p>
+
+        <h3>Managing Relays Inside the App</h3>
+        <ol>
+          <li>Open the <strong>Relays</strong> tab (or click <strong>Manage…</strong> at the bottom of the sidebar).</li>
+          <li>Click <strong>Add RelayMic01</strong> (up to 12 slots). Relay Matrix builds the driver locally, prompts for macOS administrator approval, installs it into <code>/Library/Audio/Plug-Ins/HAL/</code>, and reloads <code>coreaudiod</code> automatically.</li>
+          <li>Click the <strong>Trash</strong> icon on any relay to uninstall it cleanly without affecting standard BlackHole or other audio drivers.</li>
+        </ol>
+
+        <h3>CLI Equivalent</h3>
+        <div class="code-block">
+          <button class="copy-btn" data-copy>Copy</button>
+          <pre>./Scripts/virtual-mics.sh list       # Show installed RelayMic drivers
+./Scripts/virtual-mics.sh add        # Build &amp; install next free slot
+./Scripts/virtual-mics.sh remove 2   # Uninstall RelayMic02
+./Scripts/virtual-mics.sh reload     # Restart coreaudiod without rebooting</pre>
+        </div>
+
+        <h3>Example: Two Voice Apps (ChatGPT + Grok) + Mic + AirPods</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Input Source</th>
+              <th>RelayMic01 (ChatGPT Mic)</th>
+              <th>RelayMic02 (Grok Mic)</th>
+              <th>AirPods (Monitor)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Your Microphone</td><td>ON</td><td>ON</td><td>OFF</td></tr>
+            <tr><td>ChatGPT App Audio</td><td>BLOCKED (Mix-Minus)</td><td>ON</td><td>ON</td></tr>
+            <tr><td>Grok Bot App Audio</td><td>ON</td><td>BLOCKED (Mix-Minus)</td><td>ON</td></tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          <strong>Tip:</strong> When you have 1 physical mic, 2 app sources, 2 virtual mics, and 1 output monitor selected, click <strong>Auto Mix-Minus</strong> in the toolbar to configure the entire table in one click.
+        </div>
+      </section>
+
+      <section id="activity">
+        <h2>Activity Panel, Live Widgets &amp; Transcription</h2>
+        <ul>
+          <li><strong>3 Customizable Live Widgets:</strong> Toggle <em>Signal &amp; Routes</em> (real-time peak meters &amp; active sends), <em>Engine Health</em> (XRuns, virtual mics, sample rates), and <em>Speech &amp; Control</em> (quick Transcription &amp; MCP toggles) via the <strong>Widgets</strong> menu.</li>
+          <li><strong>Event Log:</strong> Filterable by <code>Routing</code>, <code>Devices</code>, <code>MCP</code>, and <code>Errors</code>, with search, Copy, and Clear.</li>
+          <li><strong>On-Device Transcription History:</strong> Off by default. Enable it in <strong>Activity</strong> (or the Menu Bar widget) to transcribe your default microphone <strong>100% on-device</strong> using Apple's <code>Speech</code> framework (<code>requiresOnDeviceRecognition = true</code>).</li>
+          <li><strong>Menu Bar Live Widget:</strong> Always accessible in the top macOS menu bar with Start/Pause/Stop, live stats, and Transcription toggle.</li>
+        </ul>
+      </section>
+
+      <section id="permissions">
+        <h2>Permissions &amp; Privacy</h2>
+        <p>Open the <strong>Setup</strong> tab anytime to check and grant macOS permissions directly inside the app:</p>
+        <ul>
+          <li><strong>Microphone Access:</strong> Needed for physical mics and loopback inputs. Click <strong>Allow Microphone</strong> to trigger macOS's native prompt in-app.</li>
+          <li><strong>System Audio Recording:</strong> Needed for per-app process taps (audio only — Relay Matrix never captures your screen).</li>
+          <li><strong>Speech Recognition (Optional):</strong> Only requested if you turn on Transcription History.</li>
+        </ul>
+        <p>All audio mixing, resampling, and speech recognition happen locally on your Mac. No telemetry, analytics, or external network calls are made.</p>
+      </section>
+
+      <section id="mcp">
+        <h2>Local MCP Server (23 Tools)</h2>
+        <p>Turn on <strong>Enable Local MCP Server</strong> in the <strong>Setup</strong> tab to let local AI assistants inspect and control Relay Matrix over <code>http://127.0.0.1:47621/mcp</code> (bound strictly to loopback <code>127.0.0.1</code>).</p>
+
+        <h3>Client Configuration JSON</h3>
+        <div class="code-block">
+          <button class="copy-btn" data-copy>Copy</button>
+          <pre>{
+  "mcpServers": {
+    "relay-matrix": {
+      "url": "http://127.0.0.1:47621/mcp"
+    }
+  }
+}</pre>
+        </div>
+
+        <h3>Interactive Tool Reference</h3>
+        <div class="filter-bar">
+          <input id="toolSearch" type="search" placeholder="Search 23 MCP tools…" />
+          <button class="pill active" data-cat="all">All (23)</button>
+          <button class="pill" data-cat="status">Status</button>
+          <button class="pill" data-cat="patch">Patch</button>
+          <button class="pill" data-cat="routing">Routing</button>
+          <button class="pill" data-cat="speech">Listening &amp; Speech</button>
+          <button class="pill" data-cat="activity">Activity</button>
+        </div>
+
+        <table id="mcpTable">
+          <thead>
+            <tr><th>Tool</th><th>Category</th><th>Parameters</th><th>Description</th></tr>
+          </thead>
+          <tbody>
+            <tr data-cat="status"><td><code>get_status</code></td><td>Status</td><td><em>none</em></td><td>Live state, active sends, XRuns, virtual mic count, and status message.</td></tr>
+            <tr data-cat="status"><td><code>refresh_endpoints</code></td><td>Status</td><td><em>none</em></td><td>Rescans Core Audio hardware devices and active audio applications.</td></tr>
+            <tr data-cat="status"><td><code>list_endpoints</code></td><td>Status</td><td><em>none</em></td><td>Lists all audio devices (UID, channels, rate, virtual) and running apps.</td></tr>
+            <tr data-cat="status"><td><code>list_relays</code></td><td>Status</td><td><em>none</em></td><td>Lists installed <code>RelayMic</code> HAL drivers and Core Audio active status.</td></tr>
+
+            <tr data-cat="patch"><td><code>get_patch</code></td><td>Patch</td><td><em>none</em></td><td>Returns current sources, destinations, master levels, exclusions, and routes.</td></tr>
+            <tr data-cat="patch"><td><code>add_source</code></td><td>Patch</td><td><code>name</code>/<code>key</code>, <code>kind?</code>, <code>mute_original?</code></td><td>Adds an input device or running app source (when stopped).</td></tr>
+            <tr data-cat="patch"><td><code>remove_source</code></td><td>Patch</td><td><code>name</code></td><td>Removes a source by name, key, or UUID (when stopped).</td></tr>
+            <tr data-cat="patch"><td><code>add_destination</code></td><td>Patch</td><td><code>name</code>/<code>uid</code></td><td>Adds an output device or virtual mic destination (when stopped).</td></tr>
+            <tr data-cat="patch"><td><code>remove_destination</code></td><td>Patch</td><td><code>name</code></td><td>Removes a destination by name, UID, or UUID (when stopped).</td></tr>
+            <tr data-cat="patch"><td><code>set_send</code></td><td>Patch</td><td><code>source</code>, <code>destination</code>, <code>enabled?</code>, <code>level?</code></td><td>Enables/disables or sets gain (0.0–1.0) for a route (works live).</td></tr>
+            <tr data-cat="patch"><td><code>set_destination_master</code></td><td>Patch</td><td><code>destination</code>, <code>level?</code>, <code>muted?</code></td><td>Sets master volume or mute on an output column (works live).</td></tr>
+            <tr data-cat="patch"><td><code>set_mix_minus</code></td><td>Patch</td><td><code>destination</code>, <code>exclude_source</code></td><td>Sets or clears mix-minus feedback exclusion for a destination.</td></tr>
+            <tr data-cat="patch"><td><code>clear_sends</code></td><td>Patch</td><td><em>none</em></td><td>Turns off all active sends immediately.</td></tr>
+            <tr data-cat="patch"><td><code>reset_patch</code></td><td>Patch</td><td><em>none</em></td><td>Clears all sources, destinations, and sends (when stopped).</td></tr>
+
+            <tr data-cat="routing"><td><code>start_routing</code></td><td>Routing</td><td><em>none</em></td><td>Starts live Core Audio routing with Bluetooth duplex priming.</td></tr>
+            <tr data-cat="routing"><td><code>stop_routing</code></td><td>Routing</td><td><em>none</em></td><td>Stops live audio routing immediately.</td></tr>
+            <tr data-cat="routing"><td><code>toggle_pause</code></td><td>Routing</td><td><code>paused?</code></td><td>Pauses or resumes live output while keeping the graph warm.</td></tr>
+
+            <tr data-cat="speech"><td><code>set_transcription</code></td><td>Speech</td><td><code>enabled</code></td><td>Starts or stops on-device speech recognition.</td></tr>
+            <tr data-cat="speech"><td><code>get_transcription</code></td><td>Speech</td><td><code>limit?</code></td><td>Gets live partial text and timestamped transcript history.</td></tr>
+            <tr data-cat="speech"><td><code>clear_transcription</code></td><td>Speech</td><td><em>none</em></td><td>Clears local transcription history.</td></tr>
+            <tr data-cat="speech"><td><code>listen_and_transcribe</code></td><td>Speech</td><td><code>duration_seconds?</code>, <code>stop_after?</code></td><td>Listens for 1–30s on-device and returns captured speech segments.</td></tr>
+
+            <tr data-cat="activity"><td><code>get_activity_log</code></td><td>Activity</td><td><code>category?</code>, <code>limit?</code></td><td>Reads recent in-app activity events.</td></tr>
+            <tr data-cat="activity"><td><code>clear_activity_log</code></td><td>Activity</td><td><em>none</em></td><td>Clears the in-app event log.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <ul>
+          <li><strong>AirPods switching between 48 kHz and 24 kHz:</strong> Relay Matrix detects Bluetooth format transitions and automatically rebuilds the Core Audio graph while keeping your mutes and mix-minus exclusions intact.</li>
+          <li><strong>App not appearing in App Audio:</strong> Start playing audio in the target app first, then press <code>⌘R</code> (Refresh). Toggle the eye icon in the sidebar header if you need to see system audio daemons.</li>
+          <li><strong>Permissions reset after rebuilding:</strong> Because <code>build.sh</code> ad-hoc signs locally (<code>codesign --force --sign -</code>), macOS may prompt once again after a fresh build. Keep the app at a stable path (e.g., <code>~/Applications/Relay Matrix.app</code>) for persistent permissions.</li>
+          <li><strong>Newly installed RelayMic not visible yet:</strong> Click <strong>Reload Core Audio</strong> in the <strong>Relays</strong> tab (or reboot your Mac).</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    Relay Matrix · Open Source on <a href="https://github.com/phygineer/RelayMatrix" target="_blank" rel="noopener">GitHub</a> · Native SwiftUI &amp; Core Audio for Apple Silicon
+  </footer>
+
+  <script>
+    // Theme toggle
+    const root = document.documentElement;
+    const savedTheme = localStorage.getItem('rm-theme');
+    if (savedTheme) root.setAttribute('data-theme', savedTheme);
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      const dark = root.getAttribute('data-theme') === 'dark' ||
+        (!root.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
+      const next = dark ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      localStorage.setItem('rm-theme', next);
+    });
+
+    // Copy buttons
+    document.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const text = btn.parentElement.querySelector('pre').innerText;
+        navigator.clipboard.writeText(text).then(() => {
+          const orig = btn.textContent;
+          btn.textContent = 'Copied!';
+          setTimeout(() => btn.textContent = orig, 1400);
+        });
+      });
+    });
+
+    // MCP Tool search & category filter
+    const searchInput = document.getElementById('toolSearch');
+    const pills = document.querySelectorAll('.pill');
+    const rows = document.querySelectorAll('#mcpTable tbody tr');
+    let activeCat = 'all';
+
+    function filterTools() {
+      const q = searchInput.value.trim().toLowerCase();
+      rows.forEach(row => {
+        const catMatch = activeCat === 'all' || row.dataset.cat === activeCat;
+        const textMatch = !q || row.innerText.toLowerCase().includes(q);
+        row.style.display = (catMatch && textMatch) ? '' : 'none';
+      });
+    }
+    searchInput.addEventListener('input', filterTools);
+    pills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        pills.forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        activeCat = pill.dataset.cat;
+        filterTools();
+      });
+    });
+  </script>
+</body>
+</html>

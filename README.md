@@ -1,6 +1,6 @@
 # Relay Matrix — local macOS audio patchbay
 
-**Version 0.1.0 · Apple Silicon · macOS 14.2 or newer**
+**Version 0.1.0 · Apple Silicon · macOS 14.2 or newer** · **[User Guide &amp; MCP Docs](https://phygineer.github.io/RelayMatrix/)**
 
 A native SwiftUI audio router, not tied to any specific assistant or application. Select multiple microphones, input devices, and outgoing application-audio streams, then route their mixes independently to speakers, headphones, audio interfaces, and virtual microphones.
 
